@@ -12,7 +12,8 @@
     "lint": "eslint",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "eval": "tsx evals/run.mts"
+    "eval": "tsx evals/run.mts",
+    "portal": "node scripts/demo-portal.mjs"
   },
   "dependencies": {
     "next": "16.5.1",
