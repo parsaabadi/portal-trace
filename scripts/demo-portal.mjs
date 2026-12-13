@@ -15,8 +15,13 @@ const appointments = [{ id: 1001, pid: 10432, date: "2027-01-15", reason: "Annua
 let nextId = 1002;
 const sessions = new Map(); // session ID -> CSRF token
 
-const server = createServer(async (req, res) => {
-  const url = new URL(req.url, `http://${req.headers.host}`);
+const server = createServer((req, res) => {
+  // A malformed request line or body must not take the server down.
+  handle(req, res).catch(() => res.writeHead(400, { "Content-Type": "text/plain" }).end("Bad request"));
+});
+
+async function handle(req, res) {
+  const url = new URL(req.url, "http://127.0.0.1");
   const route = `${req.method} ${url.pathname}`;
   const sessionId = /(?:^|; )portal_session=([^;]+)/.exec(req.headers.cookie ?? "")?.[1];
   const csrf = sessions.get(sessionId);
@@ -58,7 +63,7 @@ const server = createServer(async (req, res) => {
     return redirect(res, "/schedule");
   }
   res.writeHead(404, { "Content-Type": "text/plain" }).end("Not found");
-});
+}
 
 server.listen(PORT, "127.0.0.1", () => console.log(`Demo portal: http://127.0.0.1:${PORT} (sign in as demo / demo)`));
 
