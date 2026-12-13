@@ -26,7 +26,7 @@ export interface Endpoint {
   markersInResponse: string[];
   auth: AuthSignal[];
   prerequisites: Prerequisite[];
-  /** The most recent captured call, credentials masked. Contains captured values: for the screen only. */
+  /** The most recent successful call, credentials masked. Contains captured values: for the screen only. */
   example: SnippetRequest;
   /** The same request with every value replaced by a placeholder. Host, path and field names are kept. */
   template: SnippetRequest;
@@ -103,7 +103,10 @@ function describeEndpoint(
 ): Described {
   const { calls } = group;
   // Describe the endpoint by its most recent call that sent a body, if any did.
-  const latest = calls.findLast((call) => call.body.kind !== "none") ?? calls[calls.length - 1];
+  // A rejected call (a validation error, a missing token) is not the one to copy, so failures count only when nothing succeeded.
+  const succeeded = calls.filter((call) => call.entry.response.status >= 200 && call.entry.response.status < 400);
+  const usable = succeeded.length > 0 ? succeeded : calls;
+  const latest = usable.findLast((call) => call.body.kind !== "none") ?? usable[usable.length - 1];
   const auth = detectAuth(latest, sanitized);
 
   const query = mergeAll(calls.filter((c) => c.url.search).map((c) => fieldsShape(nameValues(c.url.searchParams))));

@@ -250,6 +250,21 @@ describe("analyze: endpoint details", () => {
     expect(endpoint.statuses).toEqual([201, 400, 1000]);
     expect(endpoint.requestBody?.shape).toEqual({ kind: "object", fields: { name: { shape: { kind: "string" } } } });
   });
+
+  it("builds the example from the last call that succeeded, not from a later rejected one", () => {
+    const url = "https://portal.clinic.example/api/appointments";
+    const capture = har(
+      entry("https://portal.clinic.example/api/patients", { response: { uuid: PATIENT_UUID } }),
+      entry(url, { method: "POST", json: { patientUuid: PATIENT_UUID, reason: "check-up" }, status: 201 }),
+      entry(url, { method: "POST", json: {}, status: 403 }),
+    );
+    const [endpoint] = analyze(capture).endpoints;
+    expect(endpoint.example.body).toEqual({ kind: "json", value: { patientUuid: PATIENT_UUID, reason: "check-up" } });
+    expect(endpoint.prerequisites.map((p) => p.usedIn)).toEqual(["body patientUuid"]);
+
+    const [rejected] = analyze(har(entry(url, { method: "POST", json: { reason: "check-up" }, status: 422 }))).endpoints;
+    expect(rejected.example.body).toEqual({ kind: "json", value: { reason: "check-up" } });
+  });
 });
 
 describe("analyze: legacy form portal", () => {
