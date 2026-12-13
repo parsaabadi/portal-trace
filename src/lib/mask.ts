@@ -5,7 +5,7 @@
 export const MASK = "<REDACTED>";
 
 const SENSITIVE_NAME =
-  /authorization|cookie|passw|pwd|token|csrf|xsrf|secret|api[-_]?key|session[-_]?id|jwt|signature|credential|bearer/i;
+  /authorization|cookie|pass|pwd|token|csrf|xsrf|secret|api[-_]?key|session[-_]?id|jwt|signature|credential|bearer/i;
 
 const SECRET_VALUE = /^(Bearer|Basic|Negotiate)\s+\S+|^eyJ[\w-]+\.[\w-]+\.[\w-]*$/i;
 

@@ -157,7 +157,7 @@ function requestSearchText(call: ApiCall): string {
 
 function exampleRequest(call: ApiCall, auth: AuthSignal[]): SnippetRequest {
   const headers = call.entry.request.headers
-    .filter((h) => !isBrowserHeader(h.name))
+    .filter((h) => !isBrowserHeader(h))
     .map((h) => ({ name: h.name, value: credentialPlaceholder(h.name) ?? maskValue(h.name, h.value) }));
   return {
     method: call.method,
@@ -186,7 +186,7 @@ function templateRequest(
   const query = queryFields.map((f) => `${encodeURIComponent(f.name)}=${f.value}`).join("&");
 
   const headers = latest.entry.request.headers
-    .filter((h) => !isBrowserHeader(h.name))
+    .filter((h) => !isBrowserHeader(h))
     .map((h) => ({
       name: h.name,
       value: credentialPlaceholder(h.name) ?? (DESCRIPTIVE_HEADERS.has(h.name.toLowerCase()) ? h.value : "<value>"),

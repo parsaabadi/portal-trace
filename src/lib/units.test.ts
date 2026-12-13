@@ -4,7 +4,7 @@ import { isSameSite, selectApiCalls } from "./filter";
 import { HarParseError, parseHar, parseRequestBody, responseText } from "./har";
 import { MASK, maskJson, maskUrl, maskValue } from "./mask";
 import { formatShape, inferShape, mergeShapes } from "./shape";
-import { toCurl, toFetch } from "./snippet";
+import { isBrowserHeader, toCurl, toFetch } from "./snippet";
 import { entry, har } from "./testing";
 
 describe("parseHar", () => {
@@ -98,6 +98,7 @@ describe("shapes", () => {
 describe("masking", () => {
   it("masks by field name and by token pattern", () => {
     expect(maskValue("password", "abc")).toBe(MASK);
+    expect(maskValue("clearPass", "abc")).toBe(MASK); // OpenEMR's login field
     expect(maskValue("X-CSRF-Token", "abc")).toBe(MASK);
     expect(maskValue("note", "Bearer abc.def")).toBe(MASK);
     expect(maskValue("note", "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig")).toBe(MASK);
@@ -117,6 +118,15 @@ describe("masking", () => {
 });
 
 describe("snippets", () => {
+  it("drops headers the browser adds on its own, but keeps a specific Accept", () => {
+    const kept = (name: string, value: string) => !isBrowserHeader({ name, value });
+    expect(kept("User-Agent", "Chrome")).toBe(false);
+    expect(kept("sec-ch-ua", "x")).toBe(false);
+    expect(kept("Accept", "text/html,application/xml;q=0.9,*/*;q=0.8")).toBe(false);
+    expect(kept("Accept", "application/json")).toBe(true);
+    expect(kept("Disable-WWW-Authenticate", "true")).toBe(true);
+  });
+
   it("quotes shell arguments safely", () => {
     const curl = toCurl({ method: "POST", url: "https://a.example/x", headers: [], body: { kind: "text", text: "it's; rm -rf /" } });
     expect(curl).toContain(`--data-raw 'it'\\''s; rm -rf /'`);

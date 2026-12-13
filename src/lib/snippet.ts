@@ -16,8 +16,9 @@ export interface SnippetRequest {
 const BROWSER_HEADER =
   /^(:|sec-|proxy-)|^(user-agent|accept-encoding|accept-language|connection|host|content-length|referer|origin|pragma|cache-control|priority|dnt|upgrade-insecure-requests|if-none-match|if-modified-since|te)$/i;
 
-export function isBrowserHeader(name: string): boolean {
-  return BROWSER_HEADER.test(name);
+export function isBrowserHeader(header: NameValue): boolean {
+  // A wildcard Accept is the browser's default; a specific one ("application/json") is part of the API.
+  return BROWSER_HEADER.test(header.name) || (header.name.toLowerCase() === "accept" && header.value.includes("*/*"));
 }
 
 export function toCurl(request: SnippetRequest): string {
