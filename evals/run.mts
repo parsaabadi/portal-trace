@@ -17,7 +17,10 @@ interface Case {
   har: string;
   workflow: string;
   markers: string[];
-  /** Title of the endpoint that implements the workflow, as shown in the UI. */
+  /**
+   * Title of the endpoint that implements the workflow, as shown in the UI, or "(none)" when the
+   * capture holds no such call. The built-in ranking always puts some endpoint first, so it cannot pass that case.
+   */
   expected: string;
 }
 

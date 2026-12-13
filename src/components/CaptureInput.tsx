@@ -33,6 +33,12 @@ const SAMPLES: Sample[] = [
     markers: "ZZTEST",
   },
   {
+    label: "Demo portal (Chrome export)",
+    file: "/samples/demo-portal-chrome.har",
+    workflow: "Delete an appointment",
+    markers: "ZZTEST",
+  },
+  {
     label: "Demo portal (Safari export)",
     file: "/samples/demo-portal-safari.har",
     workflow: "Delete an appointment",

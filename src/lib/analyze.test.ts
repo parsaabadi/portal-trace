@@ -468,8 +468,14 @@ describe("capture health", () => {
 describe("bundled samples", () => {
   const samples = readdirSync(SAMPLES).filter((name) => name.endsWith(".har"));
 
-  it("are the four that the start screen offers", () => {
-    expect(samples.sort()).toEqual(["demo-portal-safari.har", "openmrs-patient-search.har", "synthetic-booking.har", "synthetic-legacy.har"]);
+  it("are the five that the start screen offers", () => {
+    expect(samples.sort()).toEqual([
+      "demo-portal-chrome.har",
+      "demo-portal-safari.har",
+      "openmrs-patient-search.har",
+      "synthetic-booking.har",
+      "synthetic-legacy.har",
+    ]);
   });
 
   it.each(samples)("%s parses, yields endpoints, and its catalog is accepted by the API route", (name) => {
@@ -530,6 +536,56 @@ describe("Safari export of the demo portal", () => {
     expect(leaving).not.toContain("00000000-0000-4000-8000-000000000000");
     expect(leaving).not.toContain("0123456789abcdef0123456789abcdef");
     expect(JSON.stringify(toCatalog(analysis))).not.toContain(MARKER);
+  });
+});
+
+// Written by Chrome's own DevTools exporter ("Export HAR (sanitized)"), which a script opened and clicked
+// while it drove scripts/demo-portal.mjs. Nobody exported it by hand. The CSRF token is replaced.
+// Chrome left its form parameters percent-encoded, recorded each form post under its own address,
+// and kept a response body for the last page only.
+describe("Chrome DevTools export of the demo portal", () => {
+  const capture = parseHar(readSample("demo-portal-chrome.har"));
+  const analysis = analyze(capture, ["ZZTEST visit"]);
+  const find = (name: string) => analysis.endpoints.find((endpoint) => title(endpoint) === name);
+
+  it("lists the five calls, with each form post under the address it was sent to", () => {
+    expect(analysis.endpoints.map(title).sort()).toEqual([
+      "GET /api/patients",
+      "POST /api/appointments",
+      "POST /legacy/appointment.php [form_action=delete]",
+      "POST /legacy/appointment.php [form_action=save]",
+      "POST /login",
+    ]);
+    expect(analysis.endpoints.every((endpoint) => !endpoint.redirected)).toBe(true);
+  });
+
+  it("reads the form fields as typed, so a marker with a space is found", () => {
+    const save = find("POST /legacy/appointment.php [form_action=save]");
+    expect(save?.markersInRequest).toEqual(["ZZTEST visit"]);
+    expect(analysis.endpoints[0]).toBe(save);
+    expect(toCurl(save!.example)).toContain("--data-urlencode 'form_reason=ZZTEST visit / new & review'");
+    expect(toCurl(save!.template)).toContain("--data-urlencode 'form_date=<date YYYY-MM-DD>'");
+  });
+
+  it("reports the stripped credentials and the missing response bodies", () => {
+    const booking = find("POST /api/appointments");
+    expect(booking?.auth.map((a) => a.detail)).toEqual([
+      "CSRF token in header X-CSRF-Token",
+      "No Cookie or Authorization header in this capture, as in a sanitized export, which removes both. The call probably needs a session cookie or an Authorization token.",
+    ]);
+    // The search response is not in the file, so the patient ID cannot be traced to it.
+    expect(booking?.prerequisites.map((p) => [p.usedIn, p.firstSeenIn])).toEqual([["body patientUuid", undefined]]);
+    const notes = analysis.health.map((note) => `${note.level}: ${note.message}`);
+    expect(notes.some((note) => note.startsWith("warning: 2 of 2 successful calls have no response body"))).toBe(true);
+    expect(notes.some((note) => note.startsWith("info: No Cookie or Authorization headers"))).toBe(true);
+  });
+
+  it("keeps the CSRF token and the password out of everything shown, exported or sent", () => {
+    const shown = analysis.endpoints.map((e) => toCurl(e.example) + toFetch(e.example) + toCurl(e.template) + JSON.stringify([e.prerequisites, e.auth]));
+    const leaving = [...shown, toMarkdown(analysis, "wf"), JSON.stringify(toCatalog(analysis))].join("\n");
+    expect(leaving).not.toContain("0123456789abcdef0123456789abcdef");
+    expect(leaving).not.toContain("password=demo");
+    expect(JSON.stringify(toCatalog(analysis))).not.toContain("ZZTEST");
   });
 });
 
