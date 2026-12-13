@@ -1,36 +1,116 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Portal Trace
 
-## Getting Started
+Finds the internal API call behind a workflow in a clinic web portal.
 
-First, run the development server:
+A HAR network capture, recorded on the customer's machine with the browser's built-in developer tools, goes in. Out comes the list of the portal's internal endpoints, ranked by how likely each is to be the call behind the described workflow, with request and response shapes, auth mechanism, the earlier calls each request depends on, and `fetch`/`curl` code.
+
+## Run it
+
+Requires Node 20.9 or newer.
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
+cp .env.example .env.local   # add your OpenAI key; optional
+npm run dev                  # http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Click a **Sample** link to see a result without recording anything. Without an API key everything works except the AI ranking and descriptions; the app says so and uses its built-in ranking.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+```bash
+npm test         # unit tests
+npm run eval     # ranking accuracy: built-in ranking vs LLM
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## How it is used
 
-## Learn More
+1. **Capture.** Someone at the clinic follows [docs/capture-guide.md](docs/capture-guide.md): open DevTools, tick *Preserve log*, perform one workflow using a distinctive test value such as `ZZTEST`, export a sanitized HAR.
+2. **Analyze.** An engineer drops the HAR into the app, describes the workflow, and enters the marker values that were typed.
+3. **Read the result.**
+   - *Capture health* flags a bad capture first: no response bodies, no write requests, a marker that was never sent.
+   - *Endpoints* are grouped and ranked. The request that carried a marker value ranks first.
+   - Each endpoint shows its shapes, auth, the values it reuses from earlier responses (IDs, CSRF tokens) and where they came from, and request code.
+   - The *AI recommendation* names the most likely call, explains why, and describes every endpoint.
+   - *Download report* produces a Markdown document with no captured values, for an integration ticket.
 
-To learn more about Next.js, take a look at the following resources:
+## Why a HAR
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+The customer's machine allows no installs, no extensions and no remote browsers, and we cannot reach the portal ourselves. That leaves what the browser already ships with.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+| Option | Verdict |
+|---|---|
+| DevTools HAR export | **Chosen.** No install. Includes request bodies and response bodies. Chrome's default export removes `Cookie`, `Set-Cookie` and `Authorization` headers. |
+| DevTools "Copy all as HAR" | Supported through the paste box, for machines where downloads are blocked. |
+| `chrome://net-export` | Rejected: never includes request bodies. |
+| Bookmarklet or console script | Rejected: lost on every page navigation, misses form posts, blocked by many Content Security Policies. |
+| Proxy, extension, hosted browser | Not allowed by the constraints. |
 
-## Deploy on Vercel
+**Limit:** an administrator can disable DevTools (`DeveloperToolsAvailability = 2`). It is enabled by default, but where it is disabled the only route is an IT exception for the portal's URL. No capture method avoids this without installing something.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+## Design
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+```
+src/lib/            pure functions, no framework imports, unit-tested
+  har.ts            parse and validate the HAR subset we read
+  filter.ts         keep API calls; drop static files, preflights, third-party hosts
+  endpoints.ts      template paths, group calls into endpoints
+  shape.ts          infer structure (field names, types, formats) without values
+  mask.ts           mask credentials
+  auth.ts           detect bearer / cookie / CSRF / stripped-by-export
+  provenance.ts     trace request values back to the response that issued them
+  snippet.ts        fetch and curl code
+  health.ts         capture health checks
+  analyze.ts        composes the above and ranks
+  catalog.ts        the value-free summary sent to the LLM, and its schemas
+  markdown.ts       the value-free report
+src/server/explain.ts          prompt + OpenAI structured-output call
+src/app/api/explain/route.ts   the only server endpoint
+src/components/                UI
+evals/                         labeled cases and the accuracy script
+```
+
+### Decisions
+
+**The HAR never leaves the browser tab.** A capture from an EHR contains patient data and session tokens. Parsing and analysis run client-side; nothing is uploaded or stored. The server has one stateless route. The cost is that results are not saved or shared (the Markdown report covers hand-off). Because the analysis is pure functions, moving it behind an API or a CLI is a small change.
+
+**The LLM sees structure, never values.** It receives methods, templated paths, field names, types and formats, plus whether a marker matched. Marker matching itself happens locally. The model therefore knows less than it could, but no patient data or credential is sent to a third party. The one exception is operation names (below).
+
+**Code does what code can; the LLM does the rest.** Grouping, shapes, token tracing and snippets are deterministic, tested, and cannot be hallucinated. The model is used for the part that needs language: matching a workflow description to an endpoint, naming endpoints, and writing integration notes. Its output is schema-constrained, and endpoint ids it returns are checked against the catalog.
+
+**Operations that share a URL are split by a discriminator field.** Many portals send every operation to one URL. OpenEMR saves and deletes appointments with the same `POST add_edit_event.php`, distinguished only by `form_action`. GraphQL and JSON-RPC do the same. Grouping therefore also keys on a short list of field names (`operationName`, `action`, `form_action`, `method`, …) when the value looks like an identifier. These operation names are the only captured values sent to the LLM.
+
+**Ranking is a plain sort**, not a weighted score: a marker value in the request, then write methods, then a marker in the response, then recency. It is easy to explain and to change.
+
+**Two renderings of each request.** *Example* uses the captured values with credentials masked, for the engineer's eyes. *Template* replaces every value with a typed placeholder and is what the report contains.
+
+### What the AI adds
+
+`npm run eval` checks whether the correct endpoint is ranked first on labeled captures, for the built-in ranking and for the LLM working from structure alone.
+
+<!-- eval-results -->
+Results are added here once the eval has been run with an API key.
+<!-- /eval-results -->
+
+## Privacy and security
+
+- The HAR is held in browser memory only. The server route stores and logs nothing from requests.
+- Credential masking is by header or field name (`authorization`, `cookie`, `password`, `token`, `csrf`, …) and by token pattern (`Bearer …`, JWTs). It is best-effort: a secret under an unremarkable name in an unremarkable format is not caught. For that reason the on-screen *example* is labeled as sensitive, and everything that leaves the tab is built from shapes rather than from masked values.
+- A HAR is untrusted input. It gets a structural check, malformed entries are skipped, and its content is only ever rendered as text.
+- Paths and field names from the HAR reach the LLM prompt, so prompt injection is possible in principle. The model has no tools, its output is schema-constrained, unknown endpoint ids are dropped, and its text is displayed as text.
+- Known gaps: a path segment or a JSON key that itself contains patient data (`/patients/jane-doe`, a map keyed by name) would be sent as structure. Numeric, UUID and hex segments are templated, and segments containing a marker are replaced.
+- Using this with real patient data in production would need a BAA and zero-retention terms with the model provider, or a self-hosted model.
+
+## Limits
+
+- Tested with Chrome HAR exports. Other browsers' HARs lack Chrome's resource-type field; classification falls back to content types and is less precise.
+- HTML responses are reported by content type only. Token tracing still searches their text, so hidden form tokens are found.
+- WebSocket traffic is ignored.
+- Same-site detection compares the last two host labels, which is wrong for suffixes such as `.co.uk` (it keeps too much rather than too little).
+- Large captures are parsed on the main thread; a very large file freezes the tab briefly.
+- The capture shows only what the workflow exercised. Endpoints the user did not trigger are not found.
+
+## Next steps
+
+- A customer-facing upload page that masks in the customer's browser before sending, replacing the manual file hand-off.
+- Saved, shareable analyses per customer portal, and diffing two captures of the same workflow to separate constants from inputs.
+- Mining the JavaScript bundles inside the HAR for endpoints the workflow did not hit.
+- OpenAPI export, and a Web Worker for parsing.
