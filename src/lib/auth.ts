@@ -1,5 +1,5 @@
 import { ApiCall } from "./filter";
-import { Har, headerValue } from "./har";
+import { Har, asRecord, headerValue } from "./har";
 import { isSensitiveName } from "./mask";
 
 export interface AuthSignal {
@@ -12,8 +12,8 @@ const CREDENTIAL_HEADERS = ["authorization", "cookie", "set-cookie"];
 
 /**
  * Chrome's default "sanitized" HAR export removes the Cookie, Set-Cookie and
- * Authorization headers. A capture with none of them anywhere was almost
- * certainly exported that way.
+ * Authorization headers. A capture with none of them anywhere was probably
+ * exported that way, though a portal that uses neither looks the same.
  */
 export function looksSanitized(har: Har): boolean {
   const entries = har.log.entries;
@@ -34,34 +34,31 @@ export function detectAuth(call: ApiCall, sanitized: boolean): AuthSignal[] {
   const authorization = headerValue(headers, "authorization");
   if (authorization) {
     const scheme = authorization.split(/\s+/)[0].toLowerCase();
-    signals.push(
-      scheme === "basic"
-        ? { kind: "basic", detail: "Authorization: Basic header" }
-        : { kind: "bearer", detail: `Authorization: ${scheme === "bearer" ? "Bearer" : "custom"} token header` },
-    );
+    if (scheme === "basic") signals.push({ kind: "basic", detail: "Authorization header, Basic scheme" });
+    else signals.push({ kind: "bearer", detail: `Authorization header, ${scheme === "bearer" ? "Bearer token" : "custom scheme"}` });
   }
 
   const cookie = headerValue(headers, "cookie");
   if (cookie) {
     const names = cookie.split(";").filter((part) => part.includes("=")).map((part) => part.split("=")[0].trim());
-    signals.push({ kind: "cookie", detail: `Session cookies: ${names.join(", ")}` });
+    signals.push({ kind: "cookie", detail: `Cookies sent: ${names.join(", ")}` });
   }
 
   for (const header of headers) {
     const name = header.name.toLowerCase();
     if (CREDENTIAL_HEADERS.includes(name) || name.startsWith(":")) continue;
     if (CSRF_NAME.test(name)) signals.push({ kind: "csrf", detail: `CSRF token in header ${header.name}` });
-    else if (isSensitiveName(name)) signals.push({ kind: "api-key", detail: `Credential in header ${header.name}` });
+    // Judged by the header's name alone, so worded as a guess.
+    else if (isSensitiveName(name)) signals.push({ kind: "api-key", detail: `Header ${header.name} looks like a credential` });
   }
 
-  const fieldNames = [
+  // CSRF_NAME is tested against the whole label; "query parameter" and "field" cannot match it.
+  const fields = [
     ...[...call.url.searchParams.keys()].map((name) => `query parameter ${name}`),
     ...(call.body.kind === "form" ? call.body.fields.map((f) => `form field ${f.name}`) : []),
-    ...(call.body.kind === "json" && call.body.value && typeof call.body.value === "object"
-      ? Object.keys(call.body.value).map((name) => `body field ${name}`)
-      : []),
+    ...(call.body.kind === "json" ? Object.keys(asRecord(call.body.value) ?? {}).map((name) => `body field ${name}`) : []),
   ];
-  for (const field of new Set(fieldNames)) {
+  for (const field of new Set(fields)) {
     if (CSRF_NAME.test(field)) signals.push({ kind: "csrf", detail: `CSRF token in ${field}` });
   }
 
@@ -69,9 +66,7 @@ export function detectAuth(call: ApiCall, sanitized: boolean): AuthSignal[] {
   if (sanitized && !signals.some((signal) => signal.kind === "api-key")) {
     signals.push({
       kind: "stripped",
-      detail:
-        "No Cookie or Authorization headers in this capture, which is what a sanitized export looks like. " +
-        "The session is most likely cookie-based; a full export would confirm it.",
+      detail: "No Cookie or Authorization header in this capture, as in a sanitized export. The session is probably cookie-based.",
     });
   }
   return signals;

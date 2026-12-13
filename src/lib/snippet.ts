@@ -22,7 +22,9 @@ export function isBrowserHeader(header: NameValue): boolean {
 }
 
 export function toCurl(request: SnippetRequest): string {
-  const parts = [`curl -X ${request.method} ${shellQuote(request.url)}`];
+  // --globoff: curl otherwise expands {} and [] in the URL, which templated paths and PHP-style queries contain.
+  const method = request.method === "GET" ? "" : ` -X ${request.method}`;
+  const parts = [`curl --globoff${method} ${shellQuote(request.url)}`];
   for (const header of sentHeaders(request)) parts.push(`-H ${shellQuote(`${header.name}: ${header.value}`)}`);
 
   const body = request.body;
@@ -36,9 +38,17 @@ export function toCurl(request: SnippetRequest): string {
   return parts.join(" \\\n  ");
 }
 
+/**
+ * Code for the browser: pasted into the portal's DevTools console, it repeats
+ * the call inside the logged-in session. A browser refuses to set a Cookie
+ * header, so the session cookie is sent with `credentials` instead.
+ */
 export function toFetch(request: SnippetRequest): string {
-  const headers = Object.fromEntries(sentHeaders(request).map((h) => [h.name, h.value]));
+  const isCookie = (header: NameValue) => header.name.toLowerCase() === "cookie";
+  const sent = sentHeaders(request);
+  const headers = Object.fromEntries(sent.filter((h) => !isCookie(h)).map((h) => [h.name, h.value]));
   const options = [`  method: ${JSON.stringify(request.method)},`];
+  if (sent.some(isCookie)) options.push(`  credentials: "include",`);
   if (Object.keys(headers).length > 0) options.push(`  headers: ${indent(JSON.stringify(headers, null, 2))},`);
 
   const body = request.body;

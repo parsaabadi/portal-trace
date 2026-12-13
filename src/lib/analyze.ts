@@ -1,11 +1,11 @@
 import { AuthSignal, detectAuth, looksSanitized } from "./auth";
-import { Discriminator, EndpointGroup, groupCalls } from "./endpoints";
-import { ApiCall, CallKind, selectApiCalls } from "./filter";
-import { Har, NameValue, headerValue } from "./har";
+import { Discriminator, EndpointGroup, groupCalls, safeDecode } from "./endpoints";
+import { ApiCall, CallKind, TextResponse, selectApiCalls } from "./filter";
+import { Har, NameValue, asRecord, headerValue } from "./har";
 import { HealthNote, checkHealth, isWrite } from "./health";
-import { MASK, isSensitiveName, maskFields, maskJson, maskUrl, maskValue } from "./mask";
-import { Prerequisite, tracePrerequisites } from "./provenance";
-import { DATA_KEY, Shape, fieldsShape, inferShape, mergeShapes, placeholderFor } from "./shape";
+import { maskFields, maskJson, maskUrl, maskValue } from "./mask";
+import { FirstSeenCache, Prerequisite, tracePrerequisites } from "./provenance";
+import { DATA_KEY, Shape, fieldsShape, inferShape, mergeAll, placeholderFor } from "./shape";
 import { SnippetRequest, isBrowserHeader } from "./snippet";
 
 export interface Endpoint {
@@ -26,9 +26,9 @@ export interface Endpoint {
   markersInResponse: string[];
   auth: AuthSignal[];
   prerequisites: Prerequisite[];
-  /** The most recent captured call, secrets masked. Contains real values: on-screen use only. */
+  /** The most recent captured call, credentials masked. Contains captured values: for the screen only. */
   example: SnippetRequest;
-  /** The same request with every value replaced by a placeholder. Safe to export. */
+  /** The same request with every value replaced by a placeholder. Host, path and field names are kept. */
   template: SnippetRequest;
 }
 
@@ -41,9 +41,12 @@ export interface Analysis {
 
 const MIN_MARKER_LENGTH = 3;
 const SESSION_COOKIE = "<SESSION_COOKIE>";
-// Header values that describe the API rather than the user, kept as-is in templates.
+const MEDIA_TYPE = /^[\w.+-]+\/[\w.+-]+$/;
+// Headers whose value describes the API rather than the user. Their value is
+// kept in templates when it is a plain media-type list or a word such as
+// "XMLHttpRequest"; anything else could be data.
 const DESCRIPTIVE_HEADERS = new Set(["content-type", "accept", "x-requested-with"]);
-const MEDIA_TYPE_LIST = /^[\w/+.;=\-, *]{1,100}$/;
+const DESCRIPTIVE_VALUE = /^[\w/+.;=\-, *]{1,100}$/;
 
 export function analyze(har: Har, markerInput: string[] = []): Analysis {
   const trimmed = [...new Set(markerInput.map((m) => m.trim()).filter(Boolean))];
@@ -52,10 +55,11 @@ export function analyze(har: Har, markerInput: string[] = []): Analysis {
 
   const selection = selectApiCalls(har);
   const sanitized = looksSanitized(har);
+  const firstSeen: FirstSeenCache = new Map();
 
   const endpoints = groupCalls(selection.calls, markers)
     .map((group) => ({
-      endpoint: describeEndpoint(group, markers, sanitized, selection.textResponses),
+      endpoint: describeEndpoint(group, markers, sanitized, selection.textResponses, firstSeen),
       lastIndex: group.calls[group.calls.length - 1].index,
     }))
     .sort(byRelevance)
@@ -70,8 +74,10 @@ export function analyze(har: Har, markerInput: string[] = []): Analysis {
   };
 }
 
+type Described = Omit<Endpoint, "id">;
+
 interface Ranked {
-  endpoint: Endpoint;
+  endpoint: Described;
   /** Position in the capture of the endpoint's most recent call. */
   lastIndex: number;
 }
@@ -92,20 +98,23 @@ function describeEndpoint(
   group: EndpointGroup,
   markers: string[],
   sanitized: boolean,
-  textResponses: Parameters<typeof tracePrerequisites>[1],
-): Endpoint {
+  textResponses: TextResponse[],
+  firstSeen: FirstSeenCache,
+): Described {
   const { calls } = group;
   // Describe the endpoint by its most recent call that sent a body, if any did.
   const latest = calls.findLast((call) => call.body.kind !== "none") ?? calls[calls.length - 1];
   const auth = detectAuth(latest, sanitized);
 
   const query = mergeAll(calls.filter((c) => c.url.search).map((c) => fieldsShape(nameValues(c.url.searchParams))));
-  const bodyShape = mergeAll(calls.map(requestBodyShape));
-  const responseShape = mergeAll(calls.map(responseBodyShape));
+  const bodyShape = mergeAll(calls.map(requestBodyShape).filter((shape) => shape !== undefined));
+  const responseShape = mergeAll(calls.map(responseBodyShape).filter((shape) => shape !== undefined));
   const requestContentType = headerValue(latest.entry.request.headers, "content-type") ?? latest.entry.request.postData?.mimeType;
+  const requestTexts = calls.map(requestSearchText);
+  const responseTexts = calls.map((call) => call.responseText?.toLowerCase() ?? "");
+  const foundIn = (texts: string[]) => markers.filter((marker) => texts.some((text) => text.includes(marker.toLowerCase())));
 
-  const endpoint: Omit<Endpoint, "example" | "template"> = {
-    id: "",
+  const endpoint = {
     method: group.method,
     host: group.host,
     path: group.path,
@@ -116,20 +125,16 @@ function describeEndpoint(
     query,
     requestBody: latest.body.kind === "none" ? undefined : { contentType: mediaType(requestContentType), shape: bodyShape },
     response: { contentType: mediaType(latest.entry.response.content?.mimeType), shape: responseShape },
-    markersInRequest: markers.filter((m) => calls.some((c) => requestSearchText(c).includes(m.toLowerCase()))),
-    markersInResponse: markers.filter((m) => calls.some((c) => c.responseText?.toLowerCase().includes(m.toLowerCase()))),
+    markersInRequest: foundIn(requestTexts),
+    markersInResponse: foundIn(responseTexts),
     auth,
-    prerequisites: tracePrerequisites(latest, textResponses, markers),
+    prerequisites: tracePrerequisites(latest, textResponses, markers, firstSeen),
   };
   return {
     ...endpoint,
     example: exampleRequest(latest, auth),
     template: templateRequest(endpoint, latest, auth),
   };
-}
-
-function mergeAll(shapes: (Shape | undefined)[]): Shape | undefined {
-  return shapes.reduce<Shape | undefined>((merged, shape) => (merged && shape ? mergeShapes(merged, shape) : (merged ?? shape)), undefined);
 }
 
 function requestBodyShape(call: ApiCall): Shape | undefined {
@@ -150,11 +155,11 @@ function responseBodyShape(call: ApiCall): Shape | undefined {
 
 /** Everything the request sent, decoded and lower-cased, for finding marker values. */
 function requestSearchText(call: ApiCall): string {
-  const parts = [decodeURIComponentSafe(call.url.pathname), ...[...call.url.searchParams].flat()];
-  if (call.body.kind === "json") parts.push(JSON.stringify(call.body.value));
-  if (call.body.kind === "form") parts.push(...call.body.fields.map((f) => f.value));
-  if (call.body.kind === "text") parts.push(call.body.text);
-  return parts.join("\n").toLowerCase();
+  let body = "";
+  if (call.body.kind === "json") body = JSON.stringify(call.body.value);
+  if (call.body.kind === "form") body = call.body.fields.map((field) => field.value).join("\n");
+  if (call.body.kind === "text") body = call.body.text;
+  return [safeDecode(call.url.pathname), ...[...call.url.searchParams].flat(), body].join("\n").toLowerCase();
 }
 
 function exampleRequest(call: ApiCall, auth: AuthSignal[]): SnippetRequest {
@@ -183,11 +188,9 @@ function templateRequest(
   latest: ApiCall,
   auth: AuthSignal[],
 ): SnippetRequest {
-  const keepDiscriminator = (field: NameValue): NameValue =>
-    field.name === endpoint.discriminator?.name ? { name: field.name, value: endpoint.discriminator.value } : field;
-
-  const queryFields = placeholderFields(endpoint.query).map(keepDiscriminator);
-  const query = queryFields.map((f) => `${encodeURIComponent(f.name)}=${f.value}`).join("&");
+  const query = placeholderFields(endpoint.query, endpoint.discriminator)
+    .map((field) => `${encodeURIComponent(field.name)}=${field.value}`)
+    .join("&");
 
   const headers = latest.entry.request.headers
     .filter((h) => !isBrowserHeader(h))
@@ -196,38 +199,42 @@ function templateRequest(
       value: credentialPlaceholder(h.name) ?? (isDescriptive(h) ? h.value : "<value>"),
     }));
 
-  let body: SnippetRequest["body"] = { kind: "none" };
-  const shape = endpoint.requestBody?.shape;
-  if (latest.body.kind === "json" && shape) {
-    const value = placeholderFor(shape);
-    const d = endpoint.discriminator;
-    body = { kind: "json", value: d && isRecord(value) && d.name in value ? { ...value, [d.name]: d.value } : value };
-  } else if (latest.body.kind === "form") {
-    body = { kind: "form", fields: placeholderFields(shape).map(keepDiscriminator), multipart: isMultipart(latest) };
-  } else if (latest.body.kind === "text") {
-    body = { kind: "text", text: "<body>" };
-  }
-  // Field names that looked like data were replaced by {key}; they are not real fields to send.
-  if (body.kind === "form") body.fields = body.fields.filter((f) => f.name !== DATA_KEY);
-
   return {
     method: endpoint.method,
     url: `${latest.url.protocol}//${endpoint.host}${endpoint.path}${query ? `?${query}` : ""}`,
     headers: withSessionCookie(headers, auth),
-    body,
+    body: templateBody(endpoint, latest),
   };
 }
 
-function placeholderFields(shape: Shape | undefined): NameValue[] {
+function templateBody(endpoint: Pick<Endpoint, "discriminator" | "requestBody">, latest: ApiCall): SnippetRequest["body"] {
+  const shape = endpoint.requestBody?.shape;
+  const operation = endpoint.discriminator;
+  if (latest.body.kind === "json" && shape) {
+    const value = placeholderFor(shape);
+    const fields = asRecord(value);
+    return { kind: "json", value: operation && fields && operation.name in fields ? { ...fields, [operation.name]: operation.value } : value };
+  }
+  if (latest.body.kind === "form") {
+    return { kind: "form", fields: placeholderFields(shape, operation), multipart: isMultipart(latest) };
+  }
+  return latest.body.kind === "text" ? { kind: "text", text: "<body>" } : { kind: "none" };
+}
+
+/** A flat shape as name=placeholder pairs. The operation name is kept, since it selects the endpoint. */
+function placeholderFields(shape: Shape | undefined, operation: Discriminator | undefined): NameValue[] {
   if (shape?.kind !== "object") return [];
-  return Object.entries(shape.fields).map(([name, field]) => ({
-    name,
-    value: isSensitiveName(name) ? MASK : String(placeholderFor(field.shape)),
-  }));
+  return Object.entries(shape.fields)
+    // A field name that looked like data was replaced by {key}; it is not a real field to send.
+    .filter(([name]) => name !== DATA_KEY)
+    .map(([name, field]) => ({
+      name,
+      value: name === operation?.name ? operation.value : String(placeholderFor(field.shape)),
+    }));
 }
 
 function isDescriptive(header: NameValue): boolean {
-  return DESCRIPTIVE_HEADERS.has(header.name.toLowerCase()) && MEDIA_TYPE_LIST.test(header.value);
+  return DESCRIPTIVE_HEADERS.has(header.name.toLowerCase()) && DESCRIPTIVE_VALUE.test(header.value);
 }
 
 function credentialPlaceholder(headerName: string): string | undefined {
@@ -243,22 +250,12 @@ function isMultipart(call: ApiCall): boolean {
   return /multipart/i.test(call.entry.request.postData?.mimeType ?? "");
 }
 
+/** The bare media type, or "unknown". The capture's value is not passed through unless it is one. */
 function mediaType(contentType: string | undefined): string {
-  return contentType?.split(";")[0].trim().toLowerCase() || "unknown";
+  const type = contentType?.split(";")[0].trim().toLowerCase() ?? "";
+  return MEDIA_TYPE.test(type) ? type : "unknown";
 }
 
 function nameValues(params: URLSearchParams): NameValue[] {
   return [...params].map(([name, value]) => ({ name, value }));
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function decodeURIComponentSafe(text: string): string {
-  try {
-    return decodeURIComponent(text);
-  } catch {
-    return text;
-  }
 }

@@ -6,7 +6,7 @@
 export const MASK = "<REDACTED>";
 
 const SENSITIVE_NAME =
-  /authoriz|x-auth|^auth$|cookie|pass|pwd|token|csrf|xsrf|secret|key$|sessid|session[-_]?id|sid$|jwt|otp|saml|signature|credential|bearer/i;
+  /authoriz|x-auth|^auth$|cookie|pass|pwd|token|csrf|xsrf|secret|key$|sessid|session|sid$|jwt|otp|saml|signature|credential|bearer/i;
 
 const JWT = /^eyJ[\w-]+\.[\w-]+\.[\w-]*$/;
 const SECRET_VALUE = /^(Bearer|Basic|Negotiate)\s+\S+/i;
@@ -23,8 +23,8 @@ export function maskValue(name: string, value: string): string {
   return isSecret(name, value) ? MASK : value;
 }
 
-export function maskFields<T extends { name: string; value: string }>(fields: T[]): T[] {
-  return fields.map((field) => ({ ...field, value: maskValue(field.name, field.value) }));
+export function maskFields(fields: { name: string; value: string }[]): { name: string; value: string }[] {
+  return fields.map((field) => ({ name: field.name, value: maskValue(field.name, field.value) }));
 }
 
 /** Masks secrets inside a JSON value: everything beneath a sensitive key, and any token-like string. */
@@ -46,9 +46,11 @@ export function maskUrl(url: URL): string {
   }
   masked.pathname = masked.pathname
     .split("/")
-    .map((segment) => (JWT.test(segment) ? MASK : segment))
+    // A JWT as a path segment, or a path parameter such as ";jsessionid=…".
+    .map((segment) => (JWT.test(segment) ? MASK : segment.replace(/;([^=;]+)=[^;]*/g, (pair, name) => (isSensitiveName(name) ? `;${name}=${MASK}` : pair))))
     .join("/");
   masked.username = "";
   masked.password = "";
+  // The URL class percent-encodes the mask's angle brackets; put them back so it reads the same everywhere.
   return masked.toString().replaceAll(encodeURIComponent(MASK), MASK);
 }

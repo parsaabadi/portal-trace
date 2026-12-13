@@ -53,22 +53,22 @@ export function EndpointDetail({ endpoint, described, codeView, onCodeViewChange
       )}
 
       {endpoint.prerequisites.length > 0 && (
-        <Section title="Values issued by earlier calls" hint="The request reuses these, so an integration must fetch them first.">
+        <Section title="Values seen in earlier responses" hint="Matched by value, so this call probably depends on those responses.">
           <ul className="divide-y divide-slate-100 text-xs leading-5">
             {endpoint.prerequisites.map((p, index) => (
               <li key={index} className="grid gap-x-4 py-1.5 wrap-anywhere sm:grid-cols-[minmax(0,2fr)_minmax(0,1.5fr)_minmax(0,3fr)]">
                 <span className="font-mono text-slate-900">{p.usedIn}</span>
                 <span className="font-mono text-slate-600">{p.preview}</span>
                 <span className="text-slate-700">
-                  {p.source ? (
+                  {p.firstSeenIn ? (
                     <>
-                      from{" "}
+                      first seen in{" "}
                       <span className="font-mono">
-                        {p.source.method} {p.source.path}
+                        {p.firstSeenIn.method} {p.firstSeenIn.path}
                       </span>
                     </>
                   ) : (
-                    "Not in this capture: issued before recording began, or in a cookie the export removed."
+                    "not in any earlier response in this capture"
                   )}
                 </span>
               </li>

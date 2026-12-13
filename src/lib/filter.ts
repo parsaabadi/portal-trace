@@ -16,27 +16,36 @@ export interface ApiCall {
   responseText?: string;
 }
 
-export interface Selection {
+/** A response with a readable body, kept for tracing where request values came from. */
+export interface TextResponse {
+  index: number;
+  method: string;
+  url: URL;
+  text: string;
+}
+
+export interface CallSelection {
   calls: ApiCall[];
-  /** The portal's host: the one most of the traffic went to. */
+  /** The portal's host. Calls to other sites are left out. */
   siteHost: string;
-  hiddenThirdPartyHosts: string[];
-  /** Earlier text responses, including plain pages, for tracing where tokens came from. */
-  textResponses: { index: number; method: string; url: URL; text: string }[];
+  /** The other hosts that received calls, most-called first. */
+  hiddenHosts: { host: string; calls: number }[];
+  /** Includes plain page loads: hidden form tokens are issued there. */
+  textResponses: TextResponse[];
 }
 
 const STATIC_EXTENSION = /\.(js|mjs|css|map|png|jpe?g|gif|svg|ico|webp|woff2?|ttf|eot|mp4|webm)$/i;
 const STATIC_MIME = /^(image|font|video|audio)\/|javascript|css|wasm/i;
 const TEXT_MIME = /json|html|xml|text\/plain/i;
 
-export function selectApiCalls(har: Har): Selection {
+export function selectApiCalls(har: Har): CallSelection {
   const candidates: ApiCall[] = [];
-  const textResponses: Selection["textResponses"] = [];
+  const textResponses: TextResponse[] = [];
 
   har.log.entries.forEach((entry, index) => {
     const url = parseHttpUrl(entry.request.url);
     if (!url) return;
-    const method = entry.request.method.toUpperCase();
+    const method = entry.request.method;
     const text = responseText(entry);
 
     if (text && TEXT_MIME.test(entry.response.content?.mimeType ?? "")) {
@@ -49,15 +58,13 @@ export function selectApiCalls(har: Har): Selection {
   });
 
   const siteHost = findSiteHost(har, candidates);
-  const calls = candidates.filter((call) => isSameSite(call.url.hostname, siteHost));
-  const hiddenThirdPartyHosts = [
-    ...new Set(candidates.filter((c) => !calls.includes(c)).map((c) => c.url.hostname)),
-  ];
+  const onSite = (host: string) => isSameSite(host, siteHost);
+  const otherHosts = candidates.map((call) => call.url.hostname).filter((host) => !onSite(host));
   return {
-    calls,
+    calls: candidates.filter((call) => onSite(call.url.hostname)),
     siteHost,
-    hiddenThirdPartyHosts,
-    textResponses: textResponses.filter((r) => isSameSite(r.url.hostname, siteHost)),
+    hiddenHosts: countValues(otherHosts).map(([host, calls]) => ({ host, calls })),
+    textResponses: textResponses.filter((response) => onSite(response.url.hostname)),
   };
 }
 
@@ -92,21 +99,32 @@ function documentKind(method: string, url: URL): CallKind | undefined {
 
 // Every request a page makes, including those to third parties, names the page
 // in its Referer or Origin header. So the most common host there is the portal,
-// even when analytics calls outnumber the portal's own. Captures without those
-// headers fall back to the host that received the most calls.
+// even when analytics calls outnumber the portal's own.
+//
+// Two cases fall back to the host that received the most calls: a capture
+// without those headers, and a page whose API lives on a different domain, so
+// that nothing was called on the page's own site.
 function findSiteHost(har: Har, calls: ApiCall[]): string {
   const pageHosts = har.log.entries.flatMap((entry) => {
     const page = headerValue(entry.request.headers, "referer") ?? headerValue(entry.request.headers, "origin");
     const host = page && parseHttpUrl(page)?.hostname;
     return host ? [host] : [];
   });
-  return mostCommon(pageHosts) ?? mostCommon(calls.map((call) => call.url.hostname)) ?? "";
+  const callHosts = calls.map((call) => call.url.hostname);
+  const pageHost = mostCommon(pageHosts);
+  if (pageHost && callHosts.some((host) => isSameSite(host, pageHost))) return pageHost;
+  return mostCommon(callHosts) ?? pageHost ?? "";
+}
+
+/** Distinct values with how often each occurs, most frequent first. */
+function countValues(values: string[]): [string, number][] {
+  const counts = new Map<string, number>();
+  for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1);
+  return [...counts.entries()].sort((a, b) => b[1] - a[1]);
 }
 
 function mostCommon(values: string[]): string | undefined {
-  const counts = new Map<string, number>();
-  for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1);
-  return [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+  return countValues(values)[0]?.[0];
 }
 
 // Same host, or same last two labels (app.portal.com and api.portal.com).

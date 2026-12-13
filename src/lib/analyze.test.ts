@@ -1,6 +1,8 @@
+import { readFileSync, readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { analyze } from "./analyze";
 import { explainRequestSchema, toCatalog } from "./catalog";
+import { parseHar } from "./har";
 import { toMarkdown, title } from "./markdown";
 import { toCurl, toFetch } from "./snippet";
 import { MARKER, PATIENT_UUID, SECRETS, bookingCapture, entry, har, legacyCapture } from "./testing";
@@ -45,11 +47,11 @@ describe("analyze: modern JSON portal", () => {
 
   it("detects bearer, cookie and CSRF auth", () => {
     expect(top.auth.map((a) => a.kind).sort()).toEqual(["bearer", "cookie", "csrf"]);
-    expect(top.auth.find((a) => a.kind === "cookie")?.detail).toBe("Session cookies: PHPSESSID");
+    expect(top.auth.find((a) => a.kind === "cookie")?.detail).toBe("Cookies sent: PHPSESSID");
   });
 
-  it("traces the patient ID and CSRF token to the responses that issued them", () => {
-    const byUse = Object.fromEntries(top.prerequisites.map((p) => [p.usedIn, p.source]));
+  it("traces the patient ID, CSRF token and bearer token to the earliest response containing them", () => {
+    const byUse = Object.fromEntries(top.prerequisites.map((p) => [p.usedIn, p.firstSeenIn]));
     expect(byUse["body patientUuid"]).toEqual({ method: "GET", path: "/api/patients" });
     expect(byUse["header X-CSRF-Token"]).toEqual({ method: "GET", path: "/booking/new" });
     expect(byUse["header Authorization"]).toEqual({ method: "POST", path: "/api/login" });
@@ -107,25 +109,132 @@ describe("privacy: hostile or unusual captures", () => {
       entry(`${site}/api/next`, { requestHeaders: { "X-Thing": "Bearer s3cr3t-ticket-value-123456" } }),
     );
     const next = analyze(capture).endpoints.find((e) => e.path === "/api/next");
-    expect(next?.prerequisites).toEqual([{ usedIn: "header X-Thing", preview: "<REDACTED>", source: { method: "GET", path: "/api/start" } }]);
+    expect(next?.prerequisites).toEqual([{ usedIn: "header X-Thing", preview: "<REDACTED>", firstSeenIn: { method: "GET", path: "/api/start" } }]);
   });
 
   it("keeps data out of the catalog when it hides in paths, operation fields and field names", () => {
     const capture = har(
       entry(`${site}/api/patients/by-ssn/123-45-6789/notes?action=123-45-6789`, {
         method: "POST",
-        json: { op: "JaneDoe1980-02-03", byEmail: { "jane.doe@example.com": { seen: true } } },
+        json: { op: "JaneDoe1980-02-03", byEmail: { "jane.doe@example.com": { seen: true, visit: PATIENT_UUID } } },
       }),
     );
     const payload = JSON.stringify(toCatalog(analyze(capture)));
     for (const value of ["123-45-6789", "JaneDoe", "jane.doe"]) expect(payload).not.toContain(value);
-    expect(toMarkdown(analyze(capture), "x")).not.toMatch(/123-45-6789|JaneDoe|jane\.doe/);
+    const report = toMarkdown(analyze(capture), "x");
+    expect(report).not.toMatch(/123-45-6789|JaneDoe|jane\.doe/);
+    expect(report).toContain("`body byEmail.{key}.visit`: not in any earlier response");
+  });
+
+  it("does not send a marker as an operation name, or a content type that is not one", () => {
+    const call = entry(`${site}/api/run`, { method: "POST", json: { action: MARKER }, responseType: "text/x\n## injected" });
+    const analysis = analyze(har(call), [MARKER]);
+    expect(JSON.stringify(toCatalog(analysis))).not.toMatch(/ZZTEST|injected/);
+    expect(analysis.endpoints[0].response.contentType).toBe("unknown");
+    expect(toMarkdown(analysis, "x")).toContain("### `POST /api/run`");
   });
 
   it("does not invent a session cookie for an API that authenticates with a header", () => {
     const [endpoint] = analyze(har(entry(`${site}/api/items`, { requestHeaders: { "X-Api-Key": "k-123456789" } }))).endpoints;
     expect(endpoint.auth.map((a) => a.kind)).toEqual(["api-key"]);
     expect(toCurl(endpoint.example)).not.toContain("Cookie");
+  });
+});
+
+describe("values seen in earlier responses", () => {
+  const site = "https://portal.clinic.example";
+  const prerequisitesOf = (capture: ReturnType<typeof har>, path: string) =>
+    analyze(capture).endpoints.find((e) => e.path === path)?.prerequisites.map((p) => `${p.usedIn} <- ${p.firstSeenIn?.path ?? "nowhere"}`);
+
+  it("does not list values the user typed or the page generated", () => {
+    const login = analyze(bookingCapture()).endpoints.find((e) => e.path === "/api/login");
+    expect(login?.prerequisites).toEqual([]);
+
+    const capture = har(
+      entry(`${site}/api/save`, {
+        method: "POST",
+        requestHeaders: { "X-Request-Id": "3f2b8c1e-5d47-4a90-b6e1-9c0d2f7a8b35" },
+        json: { otp: "83920175", note: "follow-up-2026" },
+      }),
+    );
+    expect(prerequisitesOf(capture, "/api/save")).toEqual([]);
+  });
+
+  it("lists a record ID that no captured response supplied, without naming a source", () => {
+    const capture = har(entry(`${site}/api/visits`, { method: "POST", json: { patient: PATIENT_UUID } }));
+    expect(prerequisitesOf(capture, "/api/visits")).toEqual(["body patient <- nowhere"]);
+  });
+
+  it("matches whole tokens in earlier responses only", () => {
+    const capture = har(
+      entry(`${site}/api/list`, { response: { ids: [10432, 995511], ref: "A10777Z", word: "scheduled", code: "enc-48213-x" } }),
+      entry(`${site}/api/use`, {
+        method: "POST",
+        json: { id: 10432, short: 9955, inside: "10777", word: "scheduled", code: "enc-48213-x", later: "tok-77120-q" },
+      }),
+      entry(`${site}/api/after`, { response: { issued: "tok-77120-q" } }),
+    );
+    // Not listed: a 4-digit number, digits inside a longer token, a plain word, a value that only appears later.
+    expect(prerequisitesOf(capture, "/api/use")).toEqual(["body id <- /api/list", "body code <- /api/list"]);
+  });
+});
+
+describe("ranking", () => {
+  const site = "https://portal.clinic.example";
+
+  it("puts a marker in the request above a later write, and a marker in the response above a later read", () => {
+    const capture = har(
+      entry(`${site}/api/echo`, { response: { found: MARKER } }),
+      entry(`${site}/api/search?q=${MARKER}`, { response: { results: [] } }),
+      entry(`${site}/api/audit`, { method: "POST", json: { event: "viewed" } }),
+      entry(`${site}/api/ping`, { response: { ok: true } }),
+    );
+    const analysis = analyze(capture, [MARKER]);
+    expect(analysis.endpoints.map((e) => e.path)).toEqual(["/api/search", "/api/audit", "/api/echo", "/api/ping"]);
+    expect(analysis.endpoints[2].markersInResponse).toEqual([MARKER]);
+    expect(toCatalog(analysis).map((e) => [e.markerInRequest, e.markerInResponse])).toEqual([
+      [true, false],
+      [false, false],
+      [false, true],
+      [false, false],
+    ]);
+  });
+});
+
+describe("operations that share a URL", () => {
+  const site = "https://portal.clinic.example";
+  const titles = (...entries: Parameters<typeof har>) => analyze(har(...entries)).endpoints.map(title).sort();
+
+  it("splits GraphQL, JSON-RPC and WebForms calls by their operation field", () => {
+    const graphql = (operationName: string) => entry(`${site}/graphql`, { method: "POST", json: { operationName, query: "…" } });
+    const rpc = (method: string) => entry(`${site}/rpc`, { method: "POST", json: { jsonrpc: "2.0", method, id: 1 } });
+    const postBack = (target: string) => entry(`${site}/visit.aspx`, { method: "POST", type: "document", form: { __EVENTTARGET: target } });
+    expect(titles(graphql("GetPatientV2"), graphql("SaveVisit"), rpc("visit.create"), postBack("ctl00$Main$btnSave"), postBack("ctl00$Main$btnDelete"))).toEqual([
+      "POST /graphql [operationName=GetPatientV2]",
+      "POST /graphql [operationName=SaveVisit]",
+      "POST /rpc [method=visit.create]",
+      "POST /visit.aspx [__EVENTTARGET=ctl00$Main$btnDelete]",
+      "POST /visit.aspx [__EVENTTARGET=ctl00$Main$btnSave]",
+    ]);
+  });
+});
+
+describe("templates", () => {
+  const site = "https://portal.clinic.example";
+
+  it("keep every field of a wide form, and no field name that was data", () => {
+    const form = Object.fromEntries(Array.from({ length: 80 }, (_, i) => [`field_${String.fromCharCode(97 + (i % 26))}${Math.floor(i / 26)}`, "x"]));
+    const [endpoint] = analyze(har(entry(`${site}/save.php?10432=on&mode=edit`, { method: "POST", type: "document", form }))).endpoints;
+    expect(endpoint.template.body).toMatchObject({ kind: "form" });
+    expect(endpoint.template.body.kind === "form" && endpoint.template.body.fields).toHaveLength(80);
+    expect(endpoint.template.url).toBe(`${site}/save.php?mode=<string>`);
+  });
+
+  it("use placeholders for credentials too, in JSON and form bodies alike", () => {
+    const json = analyze(har(entry(`${site}/api/login`, { method: "POST", json: { password: SECRETS.password } }))).endpoints[0];
+    const form = analyze(har(entry(`${site}/login.php`, { method: "POST", type: "document", form: { password: SECRETS.password } }))).endpoints[0];
+    expect(toCurl(json.template)).toContain('{"password":"<string>"}');
+    expect(toCurl(form.template)).toContain("'password=<string>'");
   });
 });
 
@@ -165,7 +274,7 @@ describe("analyze: legacy form portal", () => {
 
   it("infers a cookie session from a sanitized capture", () => {
     expect(analysis.endpoints[0].auth.map((a) => a.kind)).toEqual(["stripped"]);
-    expect(analysis.health.some((n) => n.message.startsWith("Sanitized export"))).toBe(true);
+    expect(analysis.health.some((n) => n.message.includes("probably a sanitized export"))).toBe(true);
   });
 });
 
@@ -174,19 +283,30 @@ describe("capture health", () => {
 
   it("reports an empty capture and a capture with only static files as errors", () => {
     expect(messages(har())[0]).toMatch(/^error: The capture is empty/);
-    expect(messages(har(entry("https://a.example/app.js", { type: "script" })))[0]).toMatch(/^error: No API calls found/);
+    expect(messages(har(entry("https://a.example/app.js", { type: "script" })))[0]).toMatch(/^error: No API calls in this capture/);
   });
 
   it("warns when a marker is missing, too short, or nothing was written", () => {
     const capture = har(entry("https://a.example/api/items", { response: { items: [] } }));
     const notes = messages(capture, ["NOPE-123", "ab"]);
-    expect(notes.some((n) => n.includes("“NOPE-123” does not appear"))).toBe(true);
+    expect(notes.some((n) => n.includes("“NOPE-123” is not in any request"))).toBe(true);
     expect(notes.some((n) => n.includes("“ab” is too short"))).toBe(true);
-    expect(notes.some((n) => n.includes("No write requests"))).toBe(true);
+    expect(notes.some((n) => n.startsWith("info: No write requests"))).toBe(true);
   });
 
   it("warns when response bodies are missing", () => {
     const capture = har(entry("https://a.example/api/items", { method: "POST", json: {} }));
     expect(messages(capture).some((n) => n.includes("have no response body"))).toBe(true);
+  });
+});
+
+describe("bundled samples", () => {
+  const samples = readdirSync("public/samples").filter((name) => name.endsWith(".har"));
+
+  it.each(samples)("%s parses, yields endpoints, and its catalog is accepted by the API route", (name) => {
+    const analysis = analyze(parseHar(readFileSync(`public/samples/${name}`, "utf8")), [MARKER]);
+    expect(analysis.endpoints.length).toBeGreaterThan(0);
+    expect(analysis.health.filter((note) => note.level === "error")).toEqual([]);
+    expect(explainRequestSchema.safeParse({ workflow: "x", catalog: toCatalog(analysis) }).success).toBe(true);
   });
 });

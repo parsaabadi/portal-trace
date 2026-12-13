@@ -3,7 +3,7 @@ import { templatePath } from "./endpoints";
 import { isSameSite, selectApiCalls } from "./filter";
 import { HarParseError, parseHar, parseRequestBody, responseText } from "./har";
 import { MASK, maskJson, maskUrl, maskValue } from "./mask";
-import { fieldsShape, formatShape, inferShape, mergeShapes } from "./shape";
+import { detectFormat, fieldsShape, formatShape, inferShape, mergeShapes } from "./shape";
 import { isBrowserHeader, toCurl, toFetch } from "./snippet";
 import { entry, har } from "./testing";
 
@@ -37,6 +37,11 @@ describe("parseHar", () => {
     expect(entries).toHaveLength(1);
     expect(entries[0].request.headers).toEqual([]);
     expect(entries[0].response.status).toBe(200);
+  });
+
+  it("accepts a byte-order mark, and records an impossible status as 0", () => {
+    const entries = [{ request: { method: "GET", url: "https://a.example/x" }, response: { status: "1e400" } }];
+    expect(parseHar("\uFEFF" + JSON.stringify({ log: { entries } })).log.entries[0].response.status).toBe(0);
   });
 
   it("decodes base64 response bodies as UTF-8", () => {
@@ -108,6 +113,20 @@ describe("selectApiCalls", () => {
     expect(calls).toHaveLength(1);
   });
 
+  it("uses the most-called host when the page's API is on another domain", () => {
+    const fromPortal = { requestHeaders: { Referer: "https://app.clinicportal.example/" } };
+    const { siteHost, calls, hiddenHosts } = selectApiCalls(
+      har(
+        entry("https://api.ehrvendor.example/v1/patients", fromPortal),
+        entry("https://api.ehrvendor.example/v1/visits", { method: "POST", ...fromPortal }),
+        entry("https://stats.tracker.example/collect", { method: "POST", ...fromPortal }),
+      ),
+    );
+    expect(siteHost).toBe("api.ehrvendor.example");
+    expect(calls).toHaveLength(2);
+    expect(hiddenHosts).toEqual([{ host: "stats.tracker.example", calls: 1 }]);
+  });
+
   it("treats subdomains of one site as the same site, but not other sites or IPs", () => {
     expect(isSameSite("api.portal.com", "app.portal.com")).toBe(true);
     expect(isSameSite("tracker.com", "portal.com")).toBe(false);
@@ -130,6 +149,10 @@ describe("templatePath", () => {
     expect(templatePath("/patients/jane.doe@example.com")).toBe("/patients/{value}");
     expect(templatePath("/search/Smith%20John")).toBe("/search/{value}");
   });
+
+  it("drops path parameters such as a session ID", () => {
+    expect(templatePath("/app/login.do;jsessionid=0A1B2C3D4E5F")).toBe("/app/login.do");
+  });
 });
 
 describe("shapes", () => {
@@ -150,16 +173,21 @@ describe("shapes", () => {
     expect(() => mergeShapes(fieldsShape([{ name: "constructor", value: "1" }]), fieldsShape([{ name: "toString", value: "2" }]))).not.toThrow();
   });
 
-  it("does not run format detection on long strings", () => {
-    const started = performance.now();
-    inferShape("a@" + ".".repeat(200_000) + " ");
-    expect(performance.now() - started).toBeLessThan(200);
+  it("detects formats on short strings only", () => {
+    expect(detectFormat("1".repeat(100))).toBe("numeric");
+    expect(detectFormat("1".repeat(101))).toBeUndefined();
   });
 
-  it("stops at a fixed depth instead of recursing without bound", () => {
+  it("describes six levels of nesting and nothing below", () => {
     let deep: unknown = "leaf";
     for (let i = 0; i < 50; i++) deep = { child: deep };
-    expect(() => formatShape(inferShape(deep))).not.toThrow();
+    const text = formatShape(inferShape(deep));
+    expect(text.match(/child/g)).toHaveLength(6);
+    expect(text).toContain("child: unknown");
+  });
+
+  it("parenthesizes nullable array items", () => {
+    expect(formatShape(inferShape(["a", null]))).toBe("(string | null)[]");
   });
 });
 
@@ -185,7 +213,7 @@ describe("masking", () => {
   });
 
   it("covers common credential names without masking ordinary clinical fields", () => {
-    for (const name of ["Authorization", "X-Auth", "PHPSESSID", "sid", "otp", "SAMLResponse", "access_key", "apiKey"]) {
+    for (const name of ["Authorization", "X-Auth", "PHPSESSID", "X-Session", "sid", "otp", "SAMLResponse", "access_key", "apiKey"]) {
       expect(maskValue(name, "v"), name).toBe(MASK);
     }
     for (const name of ["author", "assessment", "zipCode", "Disable-WWW-Authenticate", "keyword"]) {
@@ -196,6 +224,7 @@ describe("masking", () => {
   it("masks query parameters and URL credentials", () => {
     expect(maskUrl(new URL("https://user:pw@a.example/x?access_token=abc&q=flu"))).toBe(`https://a.example/x?access_token=${MASK}&q=flu`);
     expect(maskUrl(new URL("https://a.example/verify/eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig/done"))).toBe(`https://a.example/verify/${MASK}/done`);
+    expect(maskUrl(new URL("https://a.example/app/login.do;jsessionid=0A1B2C3D4E5F?x=1"))).toBe(`https://a.example/app/login.do;jsessionid=${MASK}?x=1`);
   });
 });
 
@@ -214,6 +243,23 @@ describe("snippets", () => {
     expect(curl).toContain(`--data-raw 'it'\\''s; rm -rf /'`);
   });
 
+  it("stops curl from expanding braces and brackets in the URL, and omits -X for GET", () => {
+    const request = { method: "GET", url: "https://a.example/patients/{id}?filter[status]=open", headers: [], body: { kind: "none" as const } };
+    expect(toCurl(request)).toBe("curl --globoff 'https://a.example/patients/{id}?filter[status]=open'");
+  });
+
+  it("sends the session cookie from the browser instead of setting a Cookie header in fetch code", () => {
+    const request = {
+      method: "GET",
+      url: "https://a.example/x",
+      headers: [{ name: "Cookie", value: "<SESSION_COOKIE>" }, { name: "Accept", value: "application/json" }],
+      body: { kind: "none" as const },
+    };
+    expect(toFetch(request)).toContain('credentials: "include"');
+    expect(toFetch(request)).not.toContain("Cookie");
+    expect(toCurl(request)).toContain("-H 'Cookie: <SESSION_COOKIE>'");
+  });
+
   it("builds multipart bodies with FormData and leaves Content-Type to the client", () => {
     const request = {
       method: "POST",
@@ -221,7 +267,7 @@ describe("snippets", () => {
       headers: [{ name: "Content-Type", value: "multipart/form-data; boundary=x" }],
       body: { kind: "form" as const, fields: [{ name: "title", value: 'a "b"' }], multipart: true },
     };
-    expect(toCurl(request)).toBe(`curl -X POST 'https://a.example/upload' \\\n  --form-string 'title=a "b"'`);
+    expect(toCurl(request)).toBe(`curl --globoff -X POST 'https://a.example/upload' \\\n  --form-string 'title=a "b"'`);
     expect(toFetch(request)).toContain('const body = new FormData();\nbody.append("title", "a \\"b\\"");');
     expect(toFetch(request)).not.toContain("boundary");
   });

@@ -28,6 +28,7 @@ export interface Har {
 
 export class HarParseError extends Error {}
 
+// The method is printed unquoted in generated curl commands, so it must be letters only.
 const HTTP_METHOD = /^[A-Za-z]{1,10}$/;
 const HEADER_NAME = /^[\w!#$%&'*+.^`|~:-]+$/;
 const MAX_JSON_DEPTH = 64;
@@ -40,11 +41,11 @@ const MAX_JSON_DEPTH = 64;
 export function parseHar(text: string): Har {
   let data: unknown;
   try {
-    data = JSON.parse(text);
+    data = JSON.parse(text.replace(/^﻿/, ""));
   } catch {
-    throw new HarParseError("This is not valid JSON. Export the capture again as a .har file.");
+    throw new HarParseError("This is not valid JSON. Export or copy the whole capture again.");
   }
-  const entries = record(record(data)?.log)?.entries;
+  const entries = asRecord(asRecord(data)?.log)?.entries;
   if (!Array.isArray(entries)) {
     throw new HarParseError("This JSON is not a HAR file: it has no log.entries list.");
   }
@@ -52,58 +53,59 @@ export function parseHar(text: string): Har {
 }
 
 function toEntry(raw: unknown): HarEntry | undefined {
-  const request = record(record(raw)?.request);
-  const response = record(record(raw)?.response);
-  const method = text(request?.method);
-  const url = text(request?.url);
+  const request = asRecord(asRecord(raw)?.request);
+  const response = asRecord(asRecord(raw)?.response);
+  const method = asString(request?.method);
+  const url = asString(request?.url);
   if (!request || !response || !url || !method || !HTTP_METHOD.test(method)) return undefined;
 
-  const postData = record(request.postData);
-  const content = record(response.content);
+  const postData = asRecord(request.postData);
+  const content = asRecord(response.content);
+  const status = Math.trunc(Number(response.status));
   return {
-    startedDateTime: text(record(raw)?.startedDateTime),
-    _resourceType: text(record(raw)?._resourceType),
+    startedDateTime: asString(asRecord(raw)?.startedDateTime),
+    _resourceType: asString(asRecord(raw)?._resourceType),
     request: {
       method: method.toUpperCase(),
       url,
-      headers: headers(request.headers),
+      headers: toHeaders(request.headers),
       postData: postData && {
-        mimeType: text(postData.mimeType),
-        text: text(postData.text),
-        params: nameValues(postData.params),
+        mimeType: asString(postData.mimeType),
+        text: asString(postData.text),
+        params: toNameValues(postData.params),
       },
     },
     response: {
-      status: Math.trunc(Number(response.status)) || 0,
-      headers: headers(response.headers),
+      status: status >= 0 && status <= 999 ? status : 0,
+      headers: toHeaders(response.headers),
       content: content && {
-        mimeType: text(content.mimeType),
-        text: text(content.text),
-        encoding: text(content.encoding),
+        mimeType: asString(content.mimeType),
+        text: asString(content.text),
+        encoding: asString(content.encoding),
       },
     },
   };
 }
 
-function record(value: unknown): Record<string, unknown> | undefined {
+export function asRecord(value: unknown): Record<string, unknown> | undefined {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
 }
 
-function text(value: unknown): string | undefined {
+function asString(value: unknown): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
-function nameValues(list: unknown): NameValue[] {
+function toNameValues(list: unknown): NameValue[] {
   if (!Array.isArray(list)) return [];
   return list.flatMap((item) => {
-    const name = text(record(item)?.name);
-    return name === undefined ? [] : [{ name, value: String(record(item)?.value ?? "") }];
+    const name = asString(asRecord(item)?.name);
+    return name === undefined ? [] : [{ name, value: String(asRecord(item)?.value ?? "") }];
   });
 }
 
 /** Header names limited to legal characters and values to one line, so they are safe to print in code. */
-function headers(list: unknown): NameValue[] {
-  return nameValues(list)
+function toHeaders(list: unknown): NameValue[] {
+  return toNameValues(list)
     .filter((header) => HEADER_NAME.test(header.name))
     .map((header) => ({ name: header.name, value: header.value.replace(/[\r\n\0]+/g, " ") }));
 }
@@ -132,7 +134,8 @@ export type RequestBody =
   /** A body we cannot parse into fields (XML, plain text), so we cannot mask it either. */
   | { kind: "text"; text: string };
 
-const URL_ENCODED = /^[^=&\s<>{}]+=[^&\s]*(&[^=&\s<>{}]+=[^&\s]*)*$/;
+// name=value pairs joined by "&", for bodies sent without a content type.
+const URL_ENCODED =/^[^=&\s<>{}]+=[^&\s]*(&[^=&\s<>{}]+=[^&\s]*)*$/;
 
 export function parseRequestBody(entry: HarEntry): RequestBody {
   const postData = entry.request.postData;
