@@ -2,26 +2,34 @@ import OpenAI from "openai";
 import { explainRequestSchema } from "@/lib/catalog";
 import { DEFAULT_MODEL, explain } from "@/server/explain";
 
+// The largest request the schema accepts is about 230 kB: 40 endpoints with three 1,500-character shapes each.
 const MAX_BODY_BYTES = 300_000;
 
 // Stateless: nothing from the request is stored or logged.
 export async function POST(request: Request): Promise<Response> {
+  // Another site can make a browser POST text/plain here, but JSON needs a CORS
+  // preflight, which this route does not answer. That keeps other pages from spending the API key.
+  if (mediaType(request) !== "application/json") {
+    return error(415, "The request must be sent as application/json.");
+  }
+
   const apiKey = process.env.OPENAI_API_KEY;
   if (!apiKey) {
     return error(503, "OPENAI_API_KEY is not set on the server.");
   }
 
-  const text = await request.text();
-  if (text.length > MAX_BODY_BYTES) return error(413, "The endpoint catalog is too large.");
+  if (Number(request.headers.get("content-length")) > MAX_BODY_BYTES) return error(413, TOO_LARGE);
+  const bytes = await request.arrayBuffer();
+  if (bytes.byteLength > MAX_BODY_BYTES) return error(413, TOO_LARGE);
 
   let json: unknown;
   try {
-    json = JSON.parse(text);
+    json = JSON.parse(new TextDecoder().decode(bytes));
   } catch {
     return error(400, "The request body is not valid JSON.");
   }
   const parsed = explainRequestSchema.safeParse(json);
-  if (!parsed.success) return error(400, "The request does not match the expected catalog format.");
+  if (!parsed.success) return error(400, "The request does not match the expected format.");
 
   try {
     const client = new OpenAI({ apiKey, timeout: 60_000, maxRetries: 1 });
@@ -29,8 +37,14 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json(explanation);
   } catch (cause) {
     console.error("explain failed:", cause instanceof Error ? cause.message : cause);
-    return error(502, "The request to the model failed.");
+    return error(502, "The request to OpenAI failed.");
   }
+}
+
+const TOO_LARGE = "The request is too large.";
+
+function mediaType(request: Request): string | undefined {
+  return request.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
 }
 
 function error(status: number, message: string): Response {

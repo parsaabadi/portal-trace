@@ -17,7 +17,7 @@ export const metadata: Metadata = {
   description: "Find the internal API call behind a portal workflow from a HAR capture.",
 };
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html
       lang="en"

@@ -5,6 +5,14 @@ import { ExplainRequest, Explanation, toCatalog } from "@/lib/catalog";
 import { MARKER, bookingCapture } from "@/lib/testing";
 import { ExplainClient, explain } from "./explain";
 
+// The route builds its own OpenAI client, so its tests replace the SDK.
+const modelCall = vi.hoisted(() => vi.fn());
+vi.mock("openai", () => ({
+  default: class {
+    responses = { parse: modelCall };
+  },
+}));
+
 const request: ExplainRequest = {
   workflow: "book an appointment",
   catalog: toCatalog(analyze(bookingCapture(), [MARKER])),
@@ -49,8 +57,14 @@ describe("explain", () => {
 });
 
 describe("POST /api/explain", () => {
-  afterEach(() => vi.unstubAllEnvs());
-  const post = (body: string) => POST(new Request("http://localhost/api/explain", { method: "POST", body }));
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+    modelCall.mockReset();
+  });
+  const post = (body: string, headers: Record<string, string> = { "Content-Type": "application/json" }) =>
+    POST(new Request("http://localhost/api/explain", { method: "POST", body, headers }));
+  const empty: Explanation = { candidates: [], endpoints: [], integrationNotes: [] };
 
   it("answers 503 with a readable message when no API key is configured", async () => {
     vi.stubEnv("OPENAI_API_KEY", "");
@@ -65,5 +79,53 @@ describe("POST /api/explain", () => {
     expect((await post(JSON.stringify({ workflow: "x", catalog: [] }))).status).toBe(400);
     expect((await post(JSON.stringify({ ...request, catalog: [{ ...request.catalog[0], extra: "x".repeat(10) }, "junk"] }))).status).toBe(400);
     expect((await post("x".repeat(300_001))).status).toBe(413);
+    // The limit is in bytes: 150,001 two-byte characters are over it.
+    expect((await post("é".repeat(150_001))).status).toBe(413);
+    // A declared length over the limit is refused without reading the body.
+    expect((await post("{}", { "Content-Type": "application/json", "Content-Length": "300001" })).status).toBe(413);
+    expect(modelCall).not.toHaveBeenCalled();
+  });
+
+  it("accepts only application/json, which another site cannot send without a preflight", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "test-key");
+    modelCall.mockResolvedValue({ output_parsed: empty });
+    const body = JSON.stringify(request);
+    expect((await post(body, { "Content-Type": "text/plain" })).status).toBe(415);
+    expect((await post(body, {})).status).toBe(415);
+    expect(modelCall).not.toHaveBeenCalled();
+    expect((await post(body, { "Content-Type": "application/json; charset=utf-8" })).status).toBe(200);
+  });
+
+  it("accepts the largest request the schema allows", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "test-key");
+    modelCall.mockResolvedValue({ output_parsed: empty });
+    const shape = "  field: string,\n".repeat(100).slice(0, 1500);
+    const entry = {
+      ...request.catalog[0],
+      path: "/".padEnd(500, "a"),
+      operation: "o".repeat(120),
+      statuses: Array<number>(10).fill(200),
+      query: shape,
+      requestBody: shape,
+      responseType: "t".repeat(100),
+      response: shape,
+    };
+    const largest = { workflow: "w".repeat(500), catalog: Array.from({ length: 40 }, (_, i) => ({ ...entry, id: `e${i + 1}` })) };
+    expect((await post(JSON.stringify(largest))).status).toBe(200);
+  });
+
+  it("returns the explanation, and answers 502 without logging the request when the model call fails", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "test-key");
+    modelCall.mockResolvedValueOnce({ output_parsed: empty });
+    const ok = await post(JSON.stringify(request));
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toEqual(empty);
+
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    modelCall.mockRejectedValueOnce(new Error("upstream timeout"));
+    const failed = await post(JSON.stringify(request));
+    expect(failed.status).toBe(502);
+    expect(await failed.json()).toEqual({ error: "The request to OpenAI failed." });
+    expect(log.mock.calls).toEqual([["explain failed:", "upstream timeout"]]);
   });
 });
