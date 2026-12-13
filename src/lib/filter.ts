@@ -54,7 +54,8 @@ export function selectApiCalls(har: Har): CallSelection {
     const text = responseText(entry);
 
     if (text && TEXT_MIME.test(entry.response.content?.mimeType ?? "")) {
-      textResponses.push({ index, method, url, text });
+      // PHP writes "/" in JSON as "\/". Tracing compares text, so a token with a slash would not be found.
+      textResponses.push({ index, method, url, text: text.replaceAll("\\/", "/") });
     }
     // Safari records a redirected request as one entry: the URL and GET method of the page it
     // redirected to, with the body of the original request. A browser never sends a body with a
@@ -90,6 +91,7 @@ function parseHttpUrl(raw: string): URL | undefined {
 
 function classify(entry: HarEntry, method: string, url: URL): CallKind | undefined {
   if (method === "OPTIONS") return undefined; // CORS preflight, never the call itself
+  if (method === "CONNECT" || entry.response.status === 101) return undefined; // proxy tunnel, WebSocket handshake
   const type = entry._resourceType;
 
   if (type === "xhr" || type === "fetch") return "api";

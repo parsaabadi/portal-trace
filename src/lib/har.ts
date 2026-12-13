@@ -135,15 +135,19 @@ export type RequestBody =
   | { kind: "text"; text: string };
 
 // name=value pairs joined by "&", for bodies sent without a content type.
-const URL_ENCODED =/^[^=&\s<>{}]+=[^&\s]*(&[^=&\s<>{}]+=[^&\s]*)*$/;
+const URL_ENCODED = /^[^=&\s<>{}]+=[^&\s]*(&[^=&\s<>{}]+=[^&\s]*)*$/;
 
 export function parseRequestBody(entry: HarEntry): RequestBody {
   const postData = entry.request.postData;
   if (!postData) return { kind: "none" };
   const mimeType = (postData.mimeType ?? "").toLowerCase();
   const body = postData.text ?? "";
+  const params = postData.params ?? [];
+  if (body.trim() === "" && params.length === 0) return { kind: "none" };
 
-  if (postData.params && postData.params.length > 0) return { kind: "form", fields: postData.params };
+  // Chrome writes the params of a URL-encoded body as sent, still percent-encoded, so the text is the better source.
+  const isFormText = mimeType.includes("x-www-form-urlencoded") && body !== "";
+  if (params.length > 0 && !isFormText) return { kind: "form", fields: params };
   if (mimeType.includes("multipart/form-data")) {
     const fields = parseMultipart(body, postData.mimeType ?? "");
     if (fields.length > 0) return { kind: "form", fields };
@@ -160,7 +164,7 @@ export function parseRequestBody(entry: HarEntry): RequestBody {
   if (mimeType.includes("x-www-form-urlencoded") || URL_ENCODED.test(body)) {
     return { kind: "form", fields: [...new URLSearchParams(body)].map(([name, value]) => ({ name, value })) };
   }
-  return body ? { kind: "text", text: body } : { kind: "none" };
+  return { kind: "text", text: body };
 }
 
 /** Chrome exports multipart bodies as raw text. File contents are replaced by a note. */

@@ -69,6 +69,31 @@ describe("parseHar", () => {
     });
   });
 
+  it("reads a URL-encoded body from its text, because Chrome writes params still percent-encoded", () => {
+    const mimeType = "application/x-www-form-urlencoded";
+    const text = "ctl00%24Main%24txtName=Jane+Doe&form_date=02%2F03%2F2026&tags%5B%5D=a";
+    const fields = [{ name: "ctl00$Main$txtName", value: "Jane Doe" }, { name: "form_date", value: "02/03/2026" }, { name: "tags[]", value: "a" }];
+    const asSent = text.split("&").map((pair) => ({ name: pair.split("=")[0], value: pair.split("=")[1] }));
+    const post = entry("https://a.example/save.php", { method: "POST" });
+
+    // Chrome DevTools: params as sent. Playwright and Firefox: params decoded. Both carry the text.
+    for (const params of [asSent, fields]) {
+      post.request.postData = { mimeType, text, params };
+      expect(parseRequestBody(post)).toEqual({ kind: "form", fields });
+    }
+    // Without the text, the params are all there is.
+    post.request.postData = { mimeType, params: fields };
+    expect(parseRequestBody(post)).toEqual({ kind: "form", fields });
+  });
+
+  it("treats an empty or blank body as no body", () => {
+    const request = entry("https://a.example/list");
+    for (const postData of [{ mimeType: "application/x-www-form-urlencoded", text: "" }, { mimeType: "", text: "  \n" }, { mimeType: "application/json", text: "" }]) {
+      request.request.postData = postData;
+      expect(parseRequestBody(request)).toEqual({ kind: "none" });
+    }
+  });
+
   it("recognizes a URL-encoded body sent without a content type, and refuses absurdly deep JSON", () => {
     const untyped = entry("https://a.example");
     untyped.request.postData = { text: "username=bob&password=hunter2" };
@@ -93,6 +118,14 @@ describe("selectApiCalls", () => {
       ),
     );
     expect(calls.map((c) => `${c.kind} ${c.url.pathname}`)).toEqual(["api /api/items", "form /save.php"]);
+  });
+
+  it("ignores WebSocket handshakes and proxy tunnels in a HAR without resource types", () => {
+    const untyped = (url: string, options: Parameters<typeof entry>[1] = {}) => ({ ...entry(url, options), _resourceType: undefined });
+    const { calls } = selectApiCalls(
+      har(untyped("https://a.example/socket", { status: 101 }), untyped("https://a.example/", { method: "CONNECT" }), untyped("https://a.example/api/items")),
+    );
+    expect(calls.map((c) => c.url.pathname)).toEqual(["/api/items"]);
   });
 
   it("ignores non-HTTP URLs", () => {

@@ -206,6 +206,14 @@ describe("values seen in earlier responses", () => {
     // Not listed: a 4-digit number, digits inside a longer token, a plain word, a value that only appears later.
     expect(prerequisitesOf(capture, "/api/use")).toEqual(["body id <- /api/list", "body code <- /api/list"]);
   });
+
+  it("finds a token whose slash PHP escaped in a JSON response", () => {
+    const capture = har(
+      entry(`${site}/api/session.php`, { responseType: "application/json", response: '{"csrf":"Kx9\\/abc+def12345=="}' }),
+      entry(`${site}/api/save.php`, { method: "POST", requestHeaders: { "X-CSRF-Token": "Kx9/abc+def12345==" }, json: { note: "x" } }),
+    );
+    expect(prerequisitesOf(capture, "/api/save.php")).toEqual(["header X-CSRF-Token <- /api/session.php"]);
+  });
 });
 
 describe("ranking", () => {
@@ -424,9 +432,13 @@ describe("a request recorded under the address it redirected to", () => {
     expect(endpoints.find((e) => e.redirected)?.redirected).toEqual({ postedFrom: "/visits/new" });
   });
 
-  it("leaves an ordinary page request with query parameters alone", () => {
-    const [endpoint] = analyze(har(entry(`${site}/visits?patient=10432`, { type: "", response: "<html></html>" }))).endpoints;
-    expect(endpoint.method).toBe("GET");
-    expect(endpoint.redirected).toBeUndefined();
+  it("leaves an ordinary page request with query parameters alone, also when it carries an empty body", () => {
+    const page = entry(`${site}/visits?patient=10432`, { type: "", response: "<html></html>" });
+    const withEmptyBody = { ...page, request: { ...page.request, postData: { mimeType: "application/x-www-form-urlencoded", text: "" } } };
+    for (const capture of [har(page), har(withEmptyBody)]) {
+      const [endpoint] = analyze(capture).endpoints;
+      expect(endpoint.method).toBe("GET");
+      expect(endpoint.redirected).toBeUndefined();
+    }
   });
 });
