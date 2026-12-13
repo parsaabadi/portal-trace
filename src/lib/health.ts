@@ -9,6 +9,8 @@ export interface HealthNote {
 
 const WRITE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 const MAX_HOSTS_LISTED = 5;
+// The checkbox that keeps requests across page loads. Chrome 159 labels it "Keep log"; earlier versions say "Preserve log".
+const KEEP_LOG = "“Keep log” (“Preserve log” in some versions)";
 
 export function isWrite(method: string): boolean {
   return WRITE_METHODS.has(method);
@@ -34,19 +36,22 @@ export function checkHealth(input: {
         level: "error",
         message:
           "No API calls in this capture, only static files and plain page loads. " +
-          "Open the Network panel before performing the workflow and tick “Preserve log”.",
+          `Open the Network panel before performing the workflow and tick ${KEEP_LOG}.`,
       },
     ];
   }
 
   const notes: HealthNote[] = [];
-  const withoutBody = calls.filter((call) => expectsBody(call) && call.responseText === undefined).length;
-  if (withoutBody > calls.length / 2) {
+  // Counted against the calls that should have a body: in a portal of form posts most calls are redirects.
+  const successful = calls.filter(expectsBody);
+  const withoutBody = successful.filter((call) => call.responseText === undefined).length;
+  if (withoutBody > successful.length / 2) {
     notes.push({
       level: "warning",
       message:
-        `${withoutBody} of ${calls.length} calls have no response body, so response shapes and value tracing are incomplete. ` +
-        "Export right after the workflow, with the tab still open.",
+        `${withoutBody} of ${successful.length} successful ${successful.length === 1 ? "call has" : "calls have"} no response body in the capture, ` +
+        "so response shapes and value tracing are incomplete. Chrome and Safari keep bodies only for the page that is open " +
+        "when the capture is exported, so calls made before the last page load lose theirs.",
     });
   }
   const redirected = calls.filter((call) => call.urlIsRedirectTarget).length;
@@ -55,8 +60,8 @@ export function checkHealth(input: {
       level: "warning",
       message:
         redirected === 1
-          ? "1 request was recorded under the address it redirected to, as Safari does, so the address it was sent to is not in the capture. Chrome and Edge record it."
-          : `${redirected} requests were recorded under the address they redirected to, as Safari does, so the address they were sent to is not in the capture. Chrome and Edge record it.`,
+          ? "1 request was recorded under the address it redirected to, as Safari does, so the address it was sent to is not in the capture. Chrome records that address."
+          : `${redirected} requests were recorded under the address they redirected to, as Safari does, so the address they were sent to is not in the capture. Chrome records that address.`,
     });
   }
   for (const marker of markers.filter((m) => !markersFound.has(m))) {
@@ -75,7 +80,7 @@ export function checkHealth(input: {
       level: "info",
       message:
         "No write requests (POST, PUT, PATCH, DELETE) in this capture. If the workflow saves something, it was missed: " +
-        "check that “Preserve log” was on, and export after saving.",
+        `check that ${KEEP_LOG} was on, and export after saving.`,
     });
   }
   const failed = calls.filter((call) => call.entry.response.status === 0 || call.entry.response.status >= 400).length;

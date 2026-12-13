@@ -352,7 +352,18 @@ describe("capture health", () => {
 
   it("warns when response bodies are missing", () => {
     const capture = har(entry("https://a.example/api/items", { method: "POST", json: {} }));
-    expect(messages(capture).some((n) => n.includes("have no response body"))).toBe(true);
+    expect(messages(capture).some((n) => n.startsWith("warning: 1 of 1 successful call has no response body"))).toBe(true);
+  });
+
+  it("counts missing bodies against the calls that should have one, not against redirects", () => {
+    // A form portal as Chrome exports it after several page loads: the posts redirect, and the two API calls lost their bodies.
+    const site = "https://portal.clinic.example";
+    const post = (action: string) => entry(`${site}/legacy/appointment.php`, { method: "POST", type: "document", status: 302, form: { form_action: action } });
+    const capture = har(post("save"), post("delete"), post("save"), entry(`${site}/api/patients?q=a`), entry(`${site}/api/appointments`, { method: "POST", status: 201, json: {} }));
+    expect(messages(capture).some((n) => n.startsWith("warning: 2 of 2 successful calls have no response body"))).toBe(true);
+
+    const complete = har(post("save"), post("delete"), entry(`${site}/api/patients?q=a`, { response: { results: [] } }));
+    expect(messages(complete).some((n) => n.includes("no response body"))).toBe(false);
   });
 });
 
@@ -407,7 +418,7 @@ describe("Safari export of the demo portal", () => {
   it("says what the capture lacks", () => {
     const notes = analysis.health.map((note) => `${note.level}: ${note.message}`);
     expect(notes.some((note) => note.startsWith("warning: 2 requests were recorded under the address they redirected to, as Safari does"))).toBe(true);
-    expect(notes.some((note) => note.startsWith("warning: 3 of 4 calls have no response body"))).toBe(true);
+    expect(notes.some((note) => note.startsWith("warning: 3 of 4 successful calls have no response body"))).toBe(true);
     expect(notes.some((note) => note.startsWith("info: This HAR has no Chrome resource types"))).toBe(true);
   });
 
