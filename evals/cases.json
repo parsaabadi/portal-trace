@@ -1,0 +1,26 @@
+[
+  {
+    "har": "public/samples/synthetic-booking.har",
+    "workflow": "Book an appointment for a patient",
+    "markers": ["ZZTEST"],
+    "expected": "POST /api/appointments"
+  },
+  {
+    "har": "public/samples/synthetic-booking.har",
+    "workflow": "Search for a patient by name",
+    "markers": ["ZZTEST"],
+    "expected": "GET /api/patients"
+  },
+  {
+    "har": "public/samples/synthetic-legacy.har",
+    "workflow": "Delete an appointment from the calendar",
+    "markers": [],
+    "expected": "POST /interface/main/calendar/add_edit_event.php [form_action=delete]"
+  },
+  {
+    "har": "public/samples/openmrs-patient-search.har",
+    "workflow": "Search for a patient by name",
+    "markers": ["ZZTEST"],
+    "expected": "GET /openmrs/ws/rest/v1/patient"
+  }
+]

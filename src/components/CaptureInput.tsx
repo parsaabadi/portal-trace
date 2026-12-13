@@ -5,13 +5,19 @@ import type { Sample } from "./Workbench";
 
 const SAMPLES: Sample[] = [
   {
-    label: "Synthetic: book an appointment",
+    label: "OpenMRS demo, patient search",
+    file: "/samples/openmrs-patient-search.har",
+    workflow: "Search for a patient by name",
+    markers: "ZZTEST",
+  },
+  {
+    label: "synthetic booking portal",
     file: "/samples/synthetic-booking.har",
     workflow: "Book an appointment for a patient",
     markers: "ZZTEST",
   },
   {
-    label: "Synthetic: legacy form portal",
+    label: "synthetic legacy form portal",
     file: "/samples/synthetic-legacy.har",
     workflow: "Save a new appointment",
     markers: "ZZTEST",
@@ -102,7 +108,7 @@ export function CaptureInput(props: Props) {
             </button>
             {SAMPLES.map((sample) => (
               <button key={sample.file} type="button" className="text-indigo-700 hover:underline" onClick={() => props.onSample(sample)}>
-                Sample: {sample.label.replace("Synthetic: ", "")}
+                Sample: {sample.label}
               </button>
             ))}
           </div>
