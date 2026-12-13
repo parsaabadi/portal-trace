@@ -201,7 +201,7 @@ export function CaptureStart(props: StartProps) {
           <li>In Chrome or Edge, open the portal and press F12 (or Ctrl+Shift+I), then open the Network tab.</li>
           <li>Tick “Keep log” (“Preserve log” in some versions) and click the Clear button so the list is empty.</li>
           <li>Perform one workflow. Where you can type a value, use a made-up one such as ZZTEST.</li>
-          <li>Click the download arrow (Export HAR). If a menu opens, choose the sanitized option.</li>
+          <li>Before leaving the last screen, click the download arrow (Export HAR). If a menu opens, choose the sanitized option.</li>
           <li>Send the file through your organization’s approved channel, with the test values you typed.</li>
         </ol>
         <p className="mt-2 text-xs leading-5 text-slate-600">
