@@ -18,7 +18,10 @@ interface Props {
 }
 
 export function EndpointDetail({ endpoint, described, codeView, onCodeViewChange, ref }: Props) {
-  const request = codeView.values === "example" ? endpoint.example : endpoint.template;
+  // Captured values, here and in the request code, are shown only when the example is asked for:
+  // masking works by name and pattern, so an ID or a record number under an ordinary name is not caught.
+  const showValues = codeView.values === "example";
+  const request = showValues ? endpoint.example : endpoint.template;
   const snippet = codeView.language === "fetch" ? toFetch(request) : toCurl(request);
   const facts = [
     endpoint.host,
@@ -48,8 +51,7 @@ export function EndpointDetail({ endpoint, described, codeView, onCodeViewChange
                 {" "}
                 It is probably the action of a form on <span className="font-mono">{endpoint.redirected.postedFrom}</span>.
               </>
-            )}{" "}
-            Chrome and Edge record it.
+            )}
           </p>
         )}
       </header>
@@ -65,12 +67,24 @@ export function EndpointDetail({ endpoint, described, codeView, onCodeViewChange
       )}
 
       {endpoint.prerequisites.length > 0 && (
-        <Section title="Values seen in earlier responses" hint="Matched by value, so this call probably depends on those responses.">
+        <Section
+          title="Values seen in earlier responses"
+          hint={
+            showValues
+              ? "Matched by value, so this call probably depends on those responses."
+              : "Matched by value, so this call probably depends on those responses. Switch the request code to “example” to see the values."
+          }
+        >
           <ul className="divide-y divide-slate-100 text-xs leading-5">
             {endpoint.prerequisites.map((p, index) => (
-              <li key={index} className="grid gap-x-4 py-1.5 wrap-anywhere sm:grid-cols-[minmax(0,2fr)_minmax(0,1.5fr)_minmax(0,3fr)]">
+              <li
+                key={index}
+                className={`grid gap-x-4 py-1.5 wrap-anywhere ${
+                  showValues ? "sm:grid-cols-[minmax(0,2fr)_minmax(0,1.5fr)_minmax(0,3fr)]" : "sm:grid-cols-[minmax(0,2fr)_minmax(0,4.5fr)]"
+                }`}
+              >
                 <span className="font-mono text-slate-900">{p.usedIn}</span>
-                <span className="font-mono text-slate-600">{p.preview}</span>
+                {showValues && <span className="font-mono text-slate-600">{p.preview}</span>}
                 <span className="text-slate-700">
                   {p.firstSeenIn ? (
                     <>
@@ -133,7 +147,7 @@ export function EndpointDetail({ endpoint, described, codeView, onCodeViewChange
         </div>
         <Code text={snippet} />
         <p className="mt-2 max-w-prose text-xs leading-5 text-slate-600">
-          {codeView.values === "example"
+          {showValues
             ? "Values as captured. Credentials are masked by name and pattern, which can miss some, and the rest may include patient data. Do not paste this into tickets or chat."
             : "Values are replaced by placeholders. The host, path, operation name, media types, and header and field names are kept as captured, so read them before sharing."}
         </p>
