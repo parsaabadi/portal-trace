@@ -75,14 +75,14 @@ evals/                         labeled cases and the accuracy script
 
 ### Ranking accuracy
 
-`npm run eval` checks whether the right endpoint comes first on the five labeled cases in `evals/cases.json` (two synthetic portals and OpenMRS). Model `gpt-6.2-sol`, one run:
+`npm run eval` checks whether the right endpoint comes first on the seven labeled cases in `evals/cases.json` (two synthetic portals, OpenMRS, and the Safari export of the demo portal). Model `gpt-6.2-sol`, one run:
 
 | Ranking | No markers | With markers |
 |---|---|---|
-| Built-in | 3 / 5 | 4 / 5 |
-| LLM | 5 / 5 | 5 / 5 |
+| Built-in | 4 / 7 | 4 / 7 |
+| LLM | 7 / 7 | 7 / 7 |
 
-The built-in miss is "search for a patient" in a capture that also books an appointment: both requests carry the marker and the write wins. Five cases show how the parts behave. They are not a benchmark.
+The built-in ranking misses reads in captures that also write, where the write wins, and it follows the marker even when the workflow is a different one: in the Safari capture the test value was typed while booking, so "delete an appointment" loses to the save. Seven cases show how the parts behave. They are not a benchmark.
 
 ## Privacy and security
 
@@ -90,16 +90,18 @@ The built-in miss is "search for a patient" in a capture that also books an appo
 - Paths and names are sent as captured unless they look like data. Path segments that are numeric, UUIDs, long hex, e-mail addresses, percent-encoded, carry three or more digits or contain a marker are replaced. Field names that do not look like identifiers, or contain a marker, become `{key}`. An alphabetic value such as `/patients/jane-doe` or an opaque ID such as `cus_NffrFeUf` passes as structure.
 - Credentials are masked on screen by name (`authorization`, `cookie`, `password`, `token`, `csrf`, `session`, …) and by token pattern. A secret under an ordinary name in an ordinary format is not caught, so request code opens on the template, and the catalog and report are built from shapes.
 - A HAR is untrusted input. Entries are rebuilt from the fields read and rendered as text only. Generated `curl` quotes every argument and uses `--form-string`, so a hostile capture cannot make a copied command upload a local file.
-- The server listens on 127.0.0.1 and the route accepts only JSON, which a form or script on another site cannot post without a preflight that the route does not answer. It checks neither Host nor Origin and has no authentication or rate limit, so it is not protected against DNS rebinding, and a shared deployment belongs behind SSO.
+- The server listens on 127.0.0.1. The route accepts only JSON, which a form or script on another site cannot post without a preflight that the route does not answer, and it answers only to its own host names (`ALLOWED_HOSTS`, by default the local ones), which stops a page that rebinds its domain to 127.0.0.1. It has no authentication or rate limit, so a shared deployment belongs behind SSO.
 - Real patient data would need a BAA and zero-retention terms with the model provider, or a self-hosted model.
 
 ## What was tested
 
 - Captures recorded from Chrome by Playwright's HAR recorder: the public OpenMRS demo (patient search, the bundled sample), the public OpenEMR demo (login), and the local demo portal (login, search, JSON booking, legacy form save and delete).
-- Not tested: a file exported by hand from the DevTools Network panel, and a write workflow on a third-party portal.
+- A capture exported by hand from Safari's Web Inspector while using the demo portal: search, JSON booking, legacy save and delete. It is bundled as a sample with its session cookie and CSRF token replaced, and has regression tests.
+- Not tested: a file exported by hand from Chrome's DevTools, and a write workflow on a third-party portal.
 
 ## Limits
 
+- Chrome and Edge are the supported browsers. Safari records a redirected form post under the address it redirected to, so the post is listed without its own address, and in the export tested it kept the response body of the last page only.
 - Other browsers' HARs lack Chrome's resource-type field, so classification falls back to content types.
 - A marker that is a common word matches too much. Use a made-up value.
 - A fixed path segment with three or more digits is taken for data, so `/forms/cms1500/save` and `/forms/ub9204/save` are reported as one endpoint.

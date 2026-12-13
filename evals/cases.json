@@ -28,5 +28,17 @@
     "workflow": "Search for a patient by name",
     "markers": ["ZZTEST"],
     "expected": "GET /openmrs/ws/rest/v1/patient"
+  },
+  {
+    "har": "public/samples/demo-portal-safari.har",
+    "workflow": "Delete an appointment",
+    "markers": ["ZZTEST"],
+    "expected": "POST → /schedule [form_action=delete]"
+  },
+  {
+    "har": "public/samples/demo-portal-safari.har",
+    "workflow": "Search for a patient by name",
+    "markers": ["ZZTEST"],
+    "expected": "GET /api/patients"
   }
 ]
