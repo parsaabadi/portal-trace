@@ -1,6 +1,6 @@
 # Recording a network capture
 
-This guide is for the person at the clinic who uses the portal. It takes about five minutes and uses only tools that are already part of your browser. Nothing is installed.
+This guide is for the person at the clinic who uses the portal. It takes about five minutes and uses only tools that are already part of your browser.
 
 You will record what the portal sends over the network while you perform one task, save that recording as a file, and send it to us.
 

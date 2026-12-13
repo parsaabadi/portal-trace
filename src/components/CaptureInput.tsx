@@ -36,12 +36,13 @@ const SAMPLES: Sample[] = [
 
 // What leaves the browser. Keep both in step with toCatalog in lib/catalog.ts, which builds the summary.
 const SENT_IN_FULL =
-  `With a workflow entered, loading a capture sends it, with a summary of up to ${MAX_CATALOG_ENDPOINTS} endpoints, through this ` +
-  "app’s server to OpenAI. The summary holds method, path, operation name, field names and types, content types, status codes, " +
-  "call counts and whether a marker appeared. Field values, headers and the markers themselves stay in this browser. Paths and " +
-  "field names are sent as captured, except parts that look like IDs or data.";
+  `If a workflow is entered, loading a capture sends the workflow text and a summary of up to ${MAX_CATALOG_ENDPOINTS} endpoints ` +
+  "through this app’s server to OpenAI. The summary holds each endpoint’s method, path, operation name, kind (API call, form post " +
+  "or page), field names and types, response content type, status codes, call count and whether a marker appeared. Field values, " +
+  "headers and the markers themselves stay in this browser. Paths and field names are sent as captured, except parts that look " +
+  "like IDs or data.";
 const SENT_IN_BRIEF =
-  "With a workflow entered, Analyze sends it and a structural summary of the endpoints to OpenAI. Field values and headers are not sent.";
+  "If a workflow is entered, Analyze sends the workflow text and a structural summary of the endpoints to OpenAI. Field values and headers are not sent.";
 
 const linkClass = `rounded text-left text-[13px] text-accent underline-offset-2 hover:underline ${focusRing}`;
 const errorClass = "rounded-md border border-red-200 bg-red-50 px-3 py-2 text-[13px] text-red-800";

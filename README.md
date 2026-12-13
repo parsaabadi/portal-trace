@@ -2,13 +2,13 @@
 
 Finds the internal API call behind a workflow in a clinic web portal.
 
-A HAR network capture, recorded on the customer's machine with the browser's own developer tools, goes in. Out comes the portal's internal endpoints, the call most likely behind the described workflow, request and response shapes, the auth mechanism, the values each request reuses from earlier responses, and `fetch`/`curl` code.
+Input: a HAR network capture, recorded on the customer's machine with the browser's own developer tools. Output: the portal's internal endpoints, the call most likely behind the described workflow, request and response shapes, the auth mechanism, the values each request reuses from earlier responses, and `fetch`/`curl` code.
 
 ![The Booking sample analyzed](docs/screenshot.png)
 
 ## Run it
 
-Requires Node 22.12 or newer.
+Requires Node 22.13 or newer in the 22 line, 24, or 26 and up.
 
 ```bash
 npm install
@@ -63,15 +63,15 @@ evals/                         labeled cases and the accuracy script
 
 **The HAR stays in the browser tab.** A capture from an EHR holds patient data, so parsing and analysis run client-side and nothing is uploaded or stored. The cost is that results are not saved; the Markdown report covers hand-off.
 
-**Code does what code can.** Grouping, shapes, value tracing and request code are deterministic and tested. The model does the part that needs language: matching the workflow to an endpoint, naming endpoints, writing integration notes. Its output is schema-constrained and endpoint IDs it returns are checked against the list.
+**The model handles only language.** Grouping, shapes, value tracing and request code are deterministic and tested. The model matches the workflow to an endpoint, names endpoints and writes integration notes. Its output is schema-constrained and endpoint IDs it returns are checked against the list.
 
-**The model gets structure, not values.** Per endpoint: method, templated path, operation name, field names and types, content type, status codes, call count and whether a marker matched. Markers are matched in the browser.
+**What the model receives.** Per endpoint: method, templated path, operation name, kind, field names and types, response content type, status codes, call count and whether a marker matched. Markers are matched in the browser.
 
-**Operations that share a URL are split.** OpenEMR saves and deletes appointments through one `POST add_edit_event.php`, told apart by `form_action`; GraphQL and JSON-RPC work the same way. Grouping also keys on a short list of field names (`operationName`, `action`, `form_action`, `method`, …) when the value looks like an identifier. Batched or anonymous GraphQL queries are not split.
+**Operations that share a URL are split.** OpenEMR saves and deletes appointments through one `POST add_edit_event.php`, told apart by `form_action`; GraphQL and JSON-RPC work the same way. Calls are split by the value of a few field names (`operationName`, `action`, `form_action`, `method`, …) when it looks like an identifier. Batched or anonymous GraphQL queries are not split.
 
 **Ranking is a plain sort:** a marker in the request, then write methods, then a marker in the response, then recency.
 
-**Request code opens as a template,** with every value replaced by a placeholder. The captured values, credentials masked, are one click away.
+**Request code opens as a template,** with values replaced by placeholders. The captured values, credentials masked, are one click away.
 
 ### Ranking accuracy
 
@@ -87,10 +87,10 @@ The built-in miss is "search for a patient" in a capture that also books an appo
 ## Privacy and security
 
 - The one outbound request is `POST /api/explain`, forwarded to OpenAI with `store: false` and sent only when a workflow is entered. `toCatalog` in `src/lib/catalog.ts` builds its payload. The server stores and logs nothing from it.
-- Paths and names are sent as captured unless they look like data. Path segments that are numeric, UUIDs, long hex, e-mail addresses, percent-encoded, carry three or more digits or contain a marker are replaced, and field names that do not look like identifiers become `{key}`. An alphabetic value such as `/patients/jane-doe` or an opaque ID such as `cus_NffrFeUf` passes as structure.
-- Credentials are masked on screen by name (`authorization`, `cookie`, `password`, `token`, `csrf`, `session`, …) and by token pattern. A secret under an ordinary name in an ordinary format is not caught, so request code shows captured values only on request and nothing that leaves the tab is built from them.
+- Paths and names are sent as captured unless they look like data. Path segments that are numeric, UUIDs, long hex, e-mail addresses, percent-encoded, carry three or more digits or contain a marker are replaced. Field names that do not look like identifiers, or contain a marker, become `{key}`. An alphabetic value such as `/patients/jane-doe` or an opaque ID such as `cus_NffrFeUf` passes as structure.
+- Credentials are masked on screen by name (`authorization`, `cookie`, `password`, `token`, `csrf`, `session`, …) and by token pattern. A secret under an ordinary name in an ordinary format is not caught, so request code opens on the template, and the catalog and report are built from shapes.
 - A HAR is untrusted input. Entries are rebuilt from the fields read and rendered as text only. Generated `curl` quotes every argument and uses `--form-string`, so a hostile capture cannot make a copied command upload a local file.
-- The server listens on 127.0.0.1 and the route accepts only JSON, which a page on another site cannot post. It has no authentication or rate limit; a shared deployment belongs behind SSO.
+- The server listens on 127.0.0.1 and the route accepts only JSON, which a form or script on another site cannot post without a preflight that the route does not answer. It checks neither Host nor Origin and has no authentication or rate limit, so it is not protected against DNS rebinding, and a shared deployment belongs behind SSO.
 - Real patient data would need a BAA and zero-retention terms with the model provider, or a self-hosted model.
 
 ## What was tested
@@ -102,6 +102,7 @@ The built-in miss is "search for a patient" in a capture that also books an appo
 
 - Other browsers' HARs lack Chrome's resource-type field, so classification falls back to content types.
 - A marker that is a common word matches too much. Use a made-up value.
+- A fixed path segment with three or more digits is taken for data, so `/forms/cms1500/save` and `/forms/ub9204/save` are reported as one endpoint.
 - An API on a different domain from the portal's pages is found only when no captured call went to the pages' own site. Otherwise its host is hidden and named in the notes.
 - Same-site detection compares the last two host labels, which keeps too much for suffixes such as `.co.uk`.
 - HTML responses are reported by content type only, and WebSocket traffic is ignored.

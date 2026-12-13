@@ -11,7 +11,7 @@ import { EndpointList } from "./EndpointList";
 import { MatchState, Recommendation } from "./Recommendation";
 import { Button, CopyButton } from "./ui";
 
-// A larger file does not fit in one JavaScript string, so the browser cannot read it.
+// Chrome cannot hold a much larger file in one string, which is how the file is read.
 const MAX_FILE_BYTES = 500_000_000;
 const REQUEST_FAILED = "The request failed.";
 
