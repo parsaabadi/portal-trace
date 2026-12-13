@@ -5,8 +5,18 @@ import { DEFAULT_MODEL, explain } from "@/server/explain";
 // The largest request the schema accepts is about 230 kB: 40 endpoints with three 1,500-character shapes each.
 const MAX_BODY_BYTES = 300_000;
 
+const LOCAL_HOSTS = "localhost,127.0.0.1,[::1]";
+
 // Stateless: nothing from the request is stored or logged.
 export async function POST(request: Request): Promise<Response> {
+  // DNS rebinding: a hostile page can point its own domain at 127.0.0.1 and then post here as
+  // same-origin. Its requests still name that domain in Host, so only the names this server
+  // is meant to answer to are accepted.
+  const allowedHosts = (process.env.ALLOWED_HOSTS || LOCAL_HOSTS).split(",").map((host) => host.trim().toLowerCase());
+  if (!allowedHosts.includes(hostname(request))) {
+    return error(403, "This server does not answer to that host name. Set ALLOWED_HOSTS to allow it.");
+  }
+
   // Another site can make a browser POST text/plain here, but JSON needs a CORS
   // preflight, which this route does not answer. That keeps other pages from spending the API key.
   if (mediaType(request) !== "application/json") {
@@ -45,6 +55,12 @@ export async function POST(request: Request): Promise<Response> {
 }
 
 const TOO_LARGE = "The request is too large.";
+
+/** The host name the client addressed, without the port. */
+function hostname(request: Request): string {
+  const host = request.headers.get("host") ?? new URL(request.url).host;
+  return URL.canParse(`http://${host}`) ? new URL(`http://${host}`).hostname : "";
+}
 
 function mediaType(request: Request): string | undefined {
   return request.headers.get("content-type")?.split(";")[0].trim().toLowerCase();

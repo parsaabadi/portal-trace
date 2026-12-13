@@ -106,6 +106,22 @@ describe("POST /api/explain", () => {
     expect((await post(body, { "Content-Type": "application/json; charset=utf-8" })).status).toBe(200);
   });
 
+  it("answers only to its own host names, so a rebound domain cannot post to it", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "test-key");
+    modelCall.mockResolvedValue({ output_parsed: empty });
+    const body = JSON.stringify(request);
+    const from = (host: string) => post(body, { "Content-Type": "application/json", Host: host });
+
+    expect((await from("evil.example:3000")).status).toBe(403);
+    expect((await from("127.0.0.1.evil.example")).status).toBe(403);
+    expect(modelCall).not.toHaveBeenCalled();
+    for (const host of ["127.0.0.1:3000", "localhost:3000", "LOCALHOST", "[::1]:3000"]) expect((await from(host)).status).toBe(200);
+
+    vi.stubEnv("ALLOWED_HOSTS", "trace.internal.example");
+    expect((await from("trace.internal.example:8443")).status).toBe(200);
+    expect((await from("127.0.0.1:3000")).status).toBe(403);
+  });
+
   it("accepts the largest request the schema allows", async () => {
     vi.stubEnv("OPENAI_API_KEY", "test-key");
     modelCall.mockResolvedValue({ output_parsed: empty });
