@@ -17,7 +17,7 @@ Decide which endpoint, or short sequence of endpoints, implements the workflow.
 - kind "form" is a classic HTML form post; kind "page" is a server-rendered page fetched with parameters.
 - If nothing fits, return no candidates and say why in integrationNotes. Do not guess.
 
-Write plain text: no Markdown, no backticks. Names in sentence case. Keep it short.
+Write plain text: no Markdown, no backticks. Names in sentence case. Keep it short. The reader knows the input as "the capture", so do not write "catalog".
 - Candidates: best first. List more than one only when the workflow takes several calls or two calls fit equally well.
 - Reasoning: one or two sentences on why this call implements the workflow, without repeating its path.
 - Endpoints: a name of a few words and a one-sentence purpose for each. The purpose says what the call does and does not repeat its method or path.
