@@ -53,9 +53,12 @@ export function analyze(har: Har, markerInput: string[] = []): Analysis {
   const sanitized = looksSanitized(har);
 
   const endpoints = groupCalls(selection.calls, markers)
-    .map((group) => describeEndpoint(group, markers, sanitized, selection.textResponses))
+    .map((group) => ({
+      endpoint: describeEndpoint(group, markers, sanitized, selection.textResponses),
+      lastIndex: group.calls[group.calls.length - 1].index,
+    }))
     .sort(byRelevance)
-    .map(({ lastIndex: _lastIndex, ...endpoint }, position) => ({ ...endpoint, id: `e${position + 1}` }));
+    .map(({ endpoint }, position) => ({ ...endpoint, id: `e${position + 1}` }));
 
   const markersFound = new Set(endpoints.flatMap((e) => [...e.markersInRequest, ...e.markersInResponse]));
   return {
@@ -66,16 +69,20 @@ export function analyze(har: Har, markerInput: string[] = []): Analysis {
   };
 }
 
-type RankedEndpoint = Endpoint & { lastIndex: number };
+interface Ranked {
+  endpoint: Endpoint;
+  /** Position in the capture of the endpoint's most recent call. */
+  lastIndex: number;
+}
 
 // Ranking is a plain sort, most telling signal first:
 // 1. the request carried a value the user typed, 2. it changes data,
 // 3. the response echoed a typed value, 4. it happened later in the capture.
-function byRelevance(a: RankedEndpoint, b: RankedEndpoint): number {
+function byRelevance(a: Ranked, b: Ranked): number {
   return (
-    b.markersInRequest.length - a.markersInRequest.length ||
-    Number(isWrite(b.method)) - Number(isWrite(a.method)) ||
-    b.markersInResponse.length - a.markersInResponse.length ||
+    b.endpoint.markersInRequest.length - a.endpoint.markersInRequest.length ||
+    Number(isWrite(b.endpoint.method)) - Number(isWrite(a.endpoint.method)) ||
+    b.endpoint.markersInResponse.length - a.endpoint.markersInResponse.length ||
     b.lastIndex - a.lastIndex
   );
 }
@@ -85,7 +92,7 @@ function describeEndpoint(
   markers: string[],
   sanitized: boolean,
   textResponses: Parameters<typeof tracePrerequisites>[1],
-): RankedEndpoint {
+): Endpoint {
   const { calls } = group;
   const latest = calls[calls.length - 1];
   const auth = detectAuth(latest, sanitized);
@@ -95,9 +102,8 @@ function describeEndpoint(
   const responseShape = mergeAll(calls.map(responseBodyShape));
   const requestContentType = headerValue(latest.entry.request.headers, "content-type") ?? latest.entry.request.postData?.mimeType;
 
-  const endpoint: Omit<RankedEndpoint, "example" | "template"> = {
+  const endpoint: Omit<Endpoint, "example" | "template"> = {
     id: "",
-    lastIndex: latest.index,
     method: group.method,
     host: group.host,
     path: group.path,
