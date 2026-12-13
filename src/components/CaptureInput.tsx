@@ -1,6 +1,8 @@
 "use client";
 
 import { useRef, useState } from "react";
+import type { HealthNote } from "@/lib/health";
+import { HealthNotes } from "./HealthNotes";
 import { Button, cardClass, focusRing, inputClass } from "./ui";
 
 export interface Sample {
@@ -31,10 +33,16 @@ const SAMPLES: Sample[] = [
   },
 ];
 
-// What leaves the browser, stated next to the field whose text is sent.
-// The page header repeats the short form on every screen.
-const AI_DISCLOSURE =
-  "Markers are matched in the browser. For AI ranking, the workflow text and each endpoint’s structure (method, path, field names and types) are sent to OpenAI; field values are not.";
+// What leaves the browser, stated next to the field whose text is sent. Keep it
+// in step with toCatalog in lib/catalog.ts, which builds the summary described here.
+function aiDisclosure(trigger: string): string {
+  return (
+    `With a workflow filled in, ${trigger} sends the workflow text and a summary of each endpoint through this app’s server to ` +
+    "OpenAI: method, path, operation name, field names and types, and capture facts such as status codes and call counts. " +
+    "Request and response values are not sent, and markers are matched in this browser. Paths and field names are sent as " +
+    "captured, except parts that look like IDs or data."
+  );
+}
 
 const linkClass = `rounded text-left text-[13px] text-accent underline-offset-2 hover:underline ${focusRing}`;
 const errorClass = "rounded-md border border-red-200 bg-red-50 px-3 py-2 text-[13px] text-red-800";
@@ -60,6 +68,19 @@ export function CaptureStart(props: StartProps) {
   const [dragging, setDragging] = useState(false);
   const [pasting, setPasting] = useState(false);
   const [pasted, setPasted] = useState("");
+  // An error is shown beside the control that caused it.
+  const [source, setSource] = useState<"file" | "paste">("file");
+  const error = props.error && (
+    <p role="alert" className={errorClass}>
+      {props.error}
+    </p>
+  );
+
+  function choose(file: File | undefined) {
+    if (!file) return;
+    setSource("file");
+    props.onFile(file);
+  }
 
   return (
     <div className="mx-auto flex w-full max-w-2xl flex-col gap-6 py-6">
@@ -84,8 +105,7 @@ export function CaptureStart(props: StartProps) {
             onDrop={(event) => {
               event.preventDefault();
               setDragging(false);
-              const file = event.dataTransfer.files[0];
-              if (file) props.onFile(file);
+              choose(event.dataTransfer.files[0]);
             }}
             className={`flex min-h-32 flex-col items-center justify-center gap-1 rounded-md border border-dashed px-4 py-6 text-center transition-colors ${focusRing} ${
               dragging ? "border-accent bg-accent-soft" : "border-slate-300 bg-slate-50 hover:border-slate-400 hover:bg-slate-100"
@@ -102,22 +122,23 @@ export function CaptureStart(props: StartProps) {
             accept=".har,.json,application/json"
             className="hidden"
             onChange={(event) => {
-              const file = event.target.files?.[0];
-              if (file) props.onFile(file);
+              choose(event.target.files?.[0]);
               event.target.value = "";
             }}
           />
 
-          {props.error && (
-            <p role="alert" className={errorClass}>
-              {props.error}
-            </p>
-          )}
+          {source === "file" && error}
 
           <div className="flex flex-wrap items-center gap-2">
             <span className="mr-1 text-[13px] text-slate-600">Or try a sample:</span>
             {SAMPLES.map((sample) => (
-              <Button key={sample.file} onClick={() => props.onSample(sample)}>
+              <Button
+                key={sample.file}
+                onClick={() => {
+                  setSource("file");
+                  props.onSample(sample);
+                }}
+              >
                 {sample.label}
               </Button>
             ))}
@@ -136,7 +157,15 @@ export function CaptureStart(props: StartProps) {
                   value={pasted}
                   onChange={(event) => setPasted(event.target.value)}
                 />
-                <Button className="self-start" disabled={!pasted.trim()} onClick={() => props.onPaste(pasted)}>
+                {source === "paste" && error}
+                <Button
+                  className="self-start"
+                  disabled={!pasted.trim()}
+                  onClick={() => {
+                    setSource("paste");
+                    props.onPaste(pasted);
+                  }}
+                >
                   Analyze pasted text
                 </Button>
               </>
@@ -148,7 +177,9 @@ export function CaptureStart(props: StartProps) {
           <div className="grid gap-4 sm:grid-cols-2">
             <WorkflowFields {...props} />
           </div>
-          <p className="text-xs leading-5 text-slate-600">Both are optional and can be added after loading. {AI_DISCLOSURE}</p>
+          <p className="text-xs leading-5 text-slate-600">
+            Both are optional and can be added after loading. {aiDisclosure("loading a capture")}
+          </p>
         </div>
       </section>
 
@@ -173,6 +204,7 @@ export function CaptureStart(props: StartProps) {
 
 interface BarProps extends FieldsProps {
   captureName: string;
+  notes: HealthNote[];
   error: string | null;
   onAnalyze: () => void;
   onReset: () => void;
@@ -183,7 +215,7 @@ export function CaptureBar(props: BarProps) {
   return (
     <section className={`${cardClass} p-5`}>
       <form
-        className="grid items-end gap-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,2fr)_minmax(0,1.3fr)_auto]"
+        className="grid items-end gap-4 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,2fr)_minmax(0,1.2fr)_auto]"
         onSubmit={(event) => {
           event.preventDefault();
           props.onAnalyze();
@@ -209,6 +241,12 @@ export function CaptureBar(props: BarProps) {
         <p role="alert" className={`mt-3 ${errorClass}`}>
           {props.error}
         </p>
+      )}
+      <p className="mt-3 text-xs leading-5 text-slate-600">{aiDisclosure("Analyze")}</p>
+      {props.notes.length > 0 && (
+        <div className="mt-4 border-t border-slate-200 pt-4">
+          <HealthNotes notes={props.notes} />
+        </div>
       )}
     </section>
   );

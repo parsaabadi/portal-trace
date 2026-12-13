@@ -1,6 +1,6 @@
 import type { Endpoint } from "@/lib/analyze";
 import type { Explanation } from "@/lib/catalog";
-import { cardClass, Method } from "./ui";
+import { cardClass, EndpointTitle } from "./ui";
 
 interface Props {
   endpoints: Endpoint[];
@@ -14,11 +14,10 @@ export function EndpointList({ endpoints, explanation, selectedId, onSelect }: P
   const recommended = new Set(explanation?.candidates.map((c) => c.endpointId));
 
   return (
-    <ol className={`${cardClass} self-start overflow-y-auto lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)]`}>
+    <ol className={`${cardClass} overflow-y-auto lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)]`}>
       {endpoints.map((endpoint, index) => {
         const selected = endpoint.id === selectedId;
         const failed = endpoint.statuses.some((status) => status === 0 || status >= 400);
-        // Always present, so rows keep their height when AI names arrive.
         const facts = [
           names.get(endpoint.id),
           endpoint.callCount === 1 ? "1 call" : `${endpoint.callCount} calls`,
@@ -36,27 +35,17 @@ export function EndpointList({ endpoints, explanation, selectedId, onSelect }: P
               }`}
             >
               <span className="w-4 shrink-0 text-right font-mono text-xs leading-5 text-slate-500 tabular-nums">{index + 1}</span>
-              <span className="flex min-w-0 flex-col gap-1">
-                <span className="flex items-start">
-                  <Method method={endpoint.method} />
-                  <span className="min-w-0 font-mono text-[13px] leading-5 break-all text-slate-900">
-                    {endpoint.path}
-                    {endpoint.discriminator && (
-                      <span className="text-slate-600">
-                        {" "}
-                        [{endpoint.discriminator.name}={endpoint.discriminator.value}]
-                      </span>
-                    )}
-                  </span>
-                </span>
-                <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-5 text-slate-600">
-                  <span>{facts.join(" · ")}</span>
+              <span className="flex min-w-0 flex-1 flex-col gap-1">
+                <EndpointTitle endpoint={endpoint} className="text-[13px] text-slate-900" />
+                {/* One line that never wraps, so a row keeps its height when the AI name and chip arrive. */}
+                <span className="flex items-center gap-2 text-xs leading-5 text-slate-600">
+                  <span className="truncate">{facts.join(" · ")}</span>
                   {recommended.has(endpoint.id) && <Chip className="bg-accent text-white">Recommended</Chip>}
                   {endpoint.markersInRequest.length > 0 && <Chip className="bg-slate-200 text-slate-800">marker sent</Chip>}
                   {endpoint.markersInRequest.length === 0 && endpoint.markersInResponse.length > 0 && (
                     <Chip className="bg-slate-100 text-slate-700">marker in response</Chip>
                   )}
-                  {failed && <span className="font-medium text-red-700">failed</span>}
+                  {failed && <span className="shrink-0 font-medium text-red-700">failed</span>}
                 </span>
               </span>
             </button>
@@ -68,5 +57,5 @@ export function EndpointList({ endpoints, explanation, selectedId, onSelect }: P
 }
 
 function Chip({ children, className }: { children: React.ReactNode; className: string }) {
-  return <span className={`rounded px-1.5 font-medium ${className}`}>{children}</span>;
+  return <span className={`shrink-0 rounded px-1.5 font-medium ${className}`}>{children}</span>;
 }

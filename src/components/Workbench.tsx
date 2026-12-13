@@ -1,49 +1,71 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Analysis, analyze } from "@/lib/analyze";
 import { explanationSchema, toCatalog } from "@/lib/catalog";
 import { Har, HarParseError, parseHar } from "@/lib/har";
 import { toMarkdown } from "@/lib/markdown";
 import { CaptureBar, CaptureStart, Sample } from "./CaptureInput";
-import { EndpointDetail } from "./EndpointDetail";
+import { CodeView, EndpointDetail } from "./EndpointDetail";
 import { EndpointList } from "./EndpointList";
-import { HealthNotes } from "./HealthNotes";
 import { AiState, Recommendation } from "./Recommendation";
 import { Button, CopyButton } from "./ui";
 
+interface Capture {
+  har: Har;
+  name: string;
+}
+
+/** A capture with its analysis and the workflow text that analysis was run for, so the report matches its explanation. */
+interface Loaded extends Capture {
+  analysis: Analysis;
+  workflow: string;
+}
+
 export function Workbench() {
-  const [capture, setCapture] = useState<{ har: Har; name: string } | null>(null);
+  const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [workflow, setWorkflow] = useState("");
   const [markers, setMarkers] = useState("");
-  // The analysis together with the workflow text it was run for, so the report matches its explanation.
-  const [result, setResult] = useState<{ analysis: Analysis; workflow: string } | null>(null);
   const [selectedId, setSelectedId] = useState("e1");
+  const [codeView, setCodeView] = useState<CodeView>({ language: "fetch", values: "example" });
   const [ai, setAi] = useState<AiState>({ status: "idle" });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const pendingExplain = useRef<AbortController | null>(null);
   const latestLoad = useRef(0);
+  const heading = useRef<HTMLHeadingElement>(null);
   const detail = useRef<HTMLElement>(null);
 
-  function run(har: Har, workflowText: string, markerText: string) {
+  // Loading a capture replaces the screen, which would leave keyboard focus nowhere.
+  const har = loaded?.har;
+  useEffect(() => {
+    if (har) heading.current?.focus();
+  }, [har]);
+
+  function run(capture: Capture, workflowText: string, markerText: string) {
     setError(null);
+    let analysis: Analysis;
     try {
-      const analysis = analyze(har, markerText.split(","));
-      setResult({ analysis, workflow: workflowText.trim() });
-      setSelectedId("e1");
-      void requestExplanation(analysis, workflowText.trim());
+      analysis = analyze(capture.har, markerText.split(","));
     } catch (cause) {
       // parseHar already normalized the input, so this is a bug in the analysis, not a bad file.
       console.error(cause);
-      setResult(null);
       setError("This capture could not be analyzed. The error is in the browser console.");
+      return;
     }
+    if (analysis.endpoints.length === 0) {
+      // Nothing to list. Say why on the screen where another capture can be loaded.
+      setError(analysis.health.find((note) => note.level === "error")?.message ?? "No API calls found in this capture.");
+      return;
+    }
+    setLoaded({ ...capture, analysis, workflow: workflowText.trim() });
+    setSelectedId("e1");
+    void requestExplanation(analysis, workflowText.trim());
   }
 
   async function requestExplanation(analysis: Analysis, workflowText: string) {
     pendingExplain.current?.abort();
-    if (!workflowText || analysis.endpoints.length === 0) {
+    if (!workflowText) {
       setAi({ status: "idle" });
       return;
     }
@@ -52,7 +74,7 @@ export function Workbench() {
     setAi({ status: "loading" });
     try {
       // The only request that carries anything derived from the capture:
-      // the workflow text and the catalog of endpoint structure.
+      // the workflow text and the catalog, a value-free summary of each endpoint.
       const response = await fetch("/api/explain", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -79,12 +101,11 @@ export function Workbench() {
       await nextPaint(); // let "Reading capture…" show before parsing blocks the thread
       if (load !== latestLoad.current) return; // a newer file was chosen meanwhile
       const har = parseHar(text);
-      setCapture({ har, name });
       if (sample) {
         setWorkflow(sample.workflow);
         setMarkers(sample.markers);
       }
-      run(har, sample?.workflow ?? workflow, sample?.markers ?? markers);
+      run({ har, name }, sample?.workflow ?? workflow, sample?.markers ?? markers);
     } catch (cause) {
       setError(cause instanceof HarParseError ? cause.message : "Could not read this file.");
     } finally {
@@ -94,8 +115,7 @@ export function Workbench() {
 
   function reset() {
     pendingExplain.current?.abort();
-    setCapture(null);
-    setResult(null);
+    setLoaded(null);
     setAi({ status: "idle" });
     setError(null);
   }
@@ -108,7 +128,7 @@ export function Workbench() {
 
   const fields = { workflow, markers, onWorkflowChange: setWorkflow, onMarkersChange: setMarkers };
 
-  if (!capture) {
+  if (!loaded) {
     return (
       <CaptureStart
         {...fields}
@@ -121,52 +141,53 @@ export function Workbench() {
     );
   }
 
-  const analysis = result?.analysis;
+  const { analysis } = loaded;
   const explanation = ai.status === "done" ? ai.explanation : undefined;
-  const selected = analysis?.endpoints.find((e) => e.id === selectedId) ?? analysis?.endpoints[0];
-  const report = () => (result ? toMarkdown(result.analysis, result.workflow, explanation) : "");
+  const selected = analysis.endpoints.find((e) => e.id === selectedId) ?? analysis.endpoints[0];
+  const report = () => toMarkdown(analysis, loaded.workflow, explanation);
 
   return (
     <>
       <CaptureBar
         {...fields}
-        captureName={capture.name}
+        captureName={loaded.name}
+        notes={analysis.health}
         error={error}
-        onAnalyze={() => run(capture.har, workflow, markers)}
+        onAnalyze={() => run(loaded, workflow, markers)}
         onReset={reset}
       />
 
-      {analysis && <HealthNotes notes={analysis.health} />}
-
-      {analysis && selected && (
-        <>
-          <Recommendation ai={ai} analysis={analysis} onSelect={select} />
-
-          <section className="flex flex-col gap-3">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className="text-base font-semibold text-slate-900">
-                {analysis.endpoints.length === 1 ? "1 endpoint" : `${analysis.endpoints.length} endpoints`}
-                <span className="ml-2.5 text-[13px] font-normal text-slate-600">
-                  {analysis.siteHost} · {analysis.totalEntries} requests captured
-                </span>
-              </h2>
-              <div className="flex gap-2">
-                <CopyButton label="Copy report" text={report} />
-                <Button onClick={() => download("api-trace.md", report())}>Export Markdown</Button>
-              </div>
+      <section className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 ref={heading} tabIndex={-1} className="text-base font-semibold text-slate-900 outline-none">
+            {analysis.endpoints.length === 1 ? "1 endpoint" : `${analysis.endpoints.length} endpoints`}
+            <span className="ml-2.5 text-[13px] font-normal text-slate-600">
+              {analysis.siteHost} · {analysis.totalEntries} requests captured
+            </span>
+          </h2>
+          <div className="flex gap-2">
+            <CopyButton label="Copy report" text={report} />
+            <Button onClick={() => download("api-trace.md", report())}>Export Markdown</Button>
+          </div>
+        </div>
+        {/* The recommendation sits beside the list, so the list does not move when the AI answer
+            arrives. In one column the answer comes first, then the list, then the detail. */}
+        <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+          <EndpointList endpoints={analysis.endpoints} explanation={explanation} selectedId={selected.id} onSelect={select} />
+          <div className="flex min-w-0 flex-col gap-4 max-lg:contents">
+            <div className="min-w-0 max-lg:order-first">
+              <Recommendation ai={ai} analysis={analysis} onSelect={select} />
             </div>
-            <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-              <EndpointList endpoints={analysis.endpoints} explanation={explanation} selectedId={selected.id} onSelect={select} />
-              <EndpointDetail
-                key={selected.id}
-                ref={detail}
-                endpoint={selected}
-                described={explanation?.endpoints.find((e) => e.endpointId === selected.id)}
-              />
-            </div>
-          </section>
-        </>
-      )}
+            <EndpointDetail
+              ref={detail}
+              endpoint={selected}
+              described={explanation?.endpoints.find((e) => e.endpointId === selected.id)}
+              codeView={codeView}
+              onCodeViewChange={setCodeView}
+            />
+          </div>
+        </div>
+      </section>
     </>
   );
 }

@@ -7,7 +7,7 @@ const MAX_CANDIDATES = 3;
 
 const INSTRUCTIONS = `You help integration engineers reverse engineer the internal HTTP API of a clinic web portal.
 
-You receive a workflow a user performed in the portal and a catalog of the endpoints the browser called while they did it. The catalog lists structure only: methods, paths, field names and types. Values were removed for privacy.
+You receive a workflow a user performed in the portal and a catalog of the endpoints the browser called while they did it. The catalog is a structural summary: methods, paths, operation names, field names and types. Request and response values were removed for privacy.
 
 Decide which endpoint, or short sequence of endpoints, implements the workflow.
 - "markerInRequest: true" means a value the user typed was sent in that request. Treat it as strong evidence.
@@ -28,6 +28,8 @@ export async function explain(client: ExplainClient, request: ExplainRequest, mo
     model,
     instructions: INSTRUCTIONS,
     input: JSON.stringify(request),
+    // The API keeps responses for later retrieval unless told otherwise. Nothing here needs that.
+    store: false,
     text: { format: zodTextFormat(explanationSchema, "explanation") },
   });
   if (!response.output_parsed) throw new Error("The model returned no structured output.");

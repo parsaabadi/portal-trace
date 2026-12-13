@@ -25,6 +25,7 @@ describe("explain", () => {
     expect(JSON.parse(sent.input)).toEqual(JSON.parse(JSON.stringify(request)));
     expect(sent.text.format.type).toBe("json_schema");
     expect(sent.text.format.strict).toBe(true);
+    expect(sent.store).toBe(false);
   });
 
   it("drops endpoints the model invented and keeps at most three candidates", async () => {

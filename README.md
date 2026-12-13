@@ -64,7 +64,7 @@ src/lib/            pure functions, no framework imports, unit-tested
   markdown.ts       the value-free report
 src/server/explain.ts          prompt + OpenAI structured-output call
 src/app/api/explain/route.ts   the only server endpoint
-src/components/                UI; ui.tsx holds the shared button, input and focus styles
+src/components/                UI; ui.tsx holds the shared button, input, endpoint title and focus styles
 evals/                         labeled cases and the accuracy script
 ```
 
@@ -72,7 +72,7 @@ evals/                         labeled cases and the accuracy script
 
 **The HAR never leaves the browser tab.** A capture from an EHR contains patient data and session tokens. Parsing and analysis run client-side; nothing is uploaded or stored. The server has one stateless route. The cost is that results are not saved or shared (the Markdown report covers hand-off). Because the analysis is pure functions, moving it behind an API or a CLI is a small change.
 
-**The LLM sees structure, never values.** It receives methods, templated paths, field names, types and formats, plus whether a marker matched. Marker matching itself happens locally. The model therefore knows less than it could, but no patient data or credential is sent to a third party. The one exception is operation names (below).
+**The LLM sees a structural summary, never request or response values.** For each endpoint it receives the method, templated path, operation name, kind (API, form post, page), call count, status codes, response content type, the field names with their types and formats, and whether a marker matched. It also receives the workflow text. Marker matching itself happens locally. The model therefore knows less than it could, but no field value is sent to a third party. Two caveats: operation names are captured values (below), and paths and field names are sent as captured unless they look like data (see Privacy).
 
 **Code does what code can; the LLM does the rest.** Grouping, shapes, token tracing and snippets are deterministic, tested, and cannot be hallucinated. The model is used for the part that needs language: matching a workflow description to an endpoint, naming endpoints, and writing integration notes. Its output is schema-constrained, and endpoint ids it returns are checked against the catalog.
 
@@ -99,6 +99,8 @@ The case the built-in ranking misses is "search for a patient" in a capture that
 ## Privacy and security
 
 - The HAR is held in browser memory only. The server route stores and logs nothing from requests.
+- The one outbound request is `POST /api/explain`, which the server forwards to OpenAI. It is sent when a capture is loaded or *Analyze* is pressed with the workflow field filled in, and not otherwise. `src/lib/catalog.ts` builds its whole payload, and the UI states what it contains next to the workflow field.
+- The OpenAI call sets `store: false`. Without it the Responses API keeps each response for later retrieval (per the SDK, for at least 30 days). This does not change OpenAI's own data-retention terms for API traffic, which still apply.
 - Credential masking is by header or field name (`authorization`, `cookie`, `password`, `token`, `csrf`, …) and by token pattern (`Bearer …`, JWTs). It is best-effort: a secret under an unremarkable name in an unremarkable format is not caught. For that reason the on-screen *example* is labeled as sensitive, and everything that leaves the tab is built from shapes rather than from masked values.
 - A HAR is untrusted input. Parsing rebuilds every entry from the fields we read with the types we expect, and drops unusable ones. Its content is only ever rendered as text. Generated `curl` commands quote every argument and use `--form-string`, so a hostile capture cannot make a copied command run something else or upload a local file.
 - Request bodies that cannot be parsed into fields (XML, SOAP) are not displayed, because they cannot be masked reliably.

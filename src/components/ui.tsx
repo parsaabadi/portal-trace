@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { Fragment, useState } from "react";
+import type { Endpoint } from "@/lib/analyze";
 
 // Shared controls, so every button and input has the same height, radius,
 // hover transition and keyboard focus ring.
@@ -9,9 +10,10 @@ export const focusRing = "focus-visible:outline-2 focus-visible:outline-offset-2
 
 export const cardClass = "rounded-lg border border-slate-200 bg-white";
 
+// 16px text on small screens: iOS zooms the page when a smaller input is focused.
 export const inputClass =
-  "h-8 w-full rounded-md border border-slate-300 bg-white px-2.5 text-sm text-slate-900 transition-colors " +
-  "placeholder:text-slate-500 hover:border-slate-400 focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-accent";
+  "h-8 w-full rounded-md border border-control bg-white px-2.5 text-base text-slate-900 transition-colors sm:text-sm " +
+  "placeholder:text-slate-500 hover:border-slate-600 focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-accent";
 
 const BUTTON_VARIANT = {
   primary: "bg-slate-900 text-white hover:bg-slate-700 disabled:bg-slate-100 disabled:text-slate-500",
@@ -38,20 +40,50 @@ export function CopyButton({ text, label = "Copy" }: { text: () => string; label
       await navigator.clipboard.writeText(text());
       setFeedback("Copied");
     } catch {
-      setFeedback("Copy was blocked");
+      setFeedback("Blocked");
     }
     setTimeout(() => setFeedback(null), 1500);
   }
 
+  // Label and feedback share one grid cell, so the button keeps its width when the text changes.
   return (
     <Button onClick={copy}>
-      <span aria-live="polite">{feedback ?? label}</span>
+      <span className="grid justify-items-center">
+        <span className={`col-start-1 row-start-1 ${feedback ? "invisible" : ""}`}>{label}</span>
+        <span aria-live="polite" className="col-start-1 row-start-1">
+          {feedback}
+        </span>
+      </span>
     </Button>
   );
 }
 
-/** HTTP method as neutral monospace text. Color is kept for status, so only DELETE stands out. */
-export function Method({ method }: { method: string }) {
+/**
+ * Method, path and operation name: how an endpoint is shown everywhere.
+ * Method is neutral monospace (color is kept for status, so only DELETE stands
+ * out), and the path may wrap after any slash rather than mid-word.
+ */
+export function EndpointTitle({ endpoint, className = "" }: { endpoint: Endpoint; className?: string }) {
+  const { method, path, discriminator } = endpoint;
   const tone = method === "GET" ? "text-slate-500" : method === "DELETE" ? "text-red-700" : "text-slate-900";
-  return <span className={`inline-block w-12 shrink-0 font-mono text-xs leading-5 font-semibold ${tone}`}>{method}</span>;
+  return (
+    <span className={`flex items-start font-mono leading-5 ${className}`}>
+      <span className={`w-12 shrink-0 text-xs leading-5 font-semibold ${tone}`}>{method}</span>
+      <span className="min-w-0 wrap-anywhere">
+        {path.split("/").map((segment, index) => (
+          <Fragment key={index}>
+            {index > 0 && "/"}
+            {index > 0 && <wbr />}
+            {segment}
+          </Fragment>
+        ))}
+        {discriminator && (
+          <span className="font-normal text-slate-600">
+            {" "}
+            <wbr />[{discriminator.name}={discriminator.value}]
+          </span>
+        )}
+      </span>
+    </span>
+  );
 }

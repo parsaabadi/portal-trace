@@ -1,23 +1,25 @@
-"use client";
-
-import { useState } from "react";
 import type { Endpoint } from "@/lib/analyze";
 import { formatShape } from "@/lib/shape";
 import { toCurl, toFetch } from "@/lib/snippet";
-import { cardClass, CopyButton, focusRing, Method } from "./ui";
+import { cardClass, CopyButton, EndpointTitle, focusRing } from "./ui";
+
+/** How request code is shown. Held by the parent so the choice survives switching endpoints. */
+export interface CodeView {
+  language: "fetch" | "curl";
+  values: "example" | "template";
+}
 
 interface Props {
   endpoint: Endpoint;
   described?: { name: string; purpose: string };
+  codeView: CodeView;
+  onCodeViewChange: (view: CodeView) => void;
   ref?: React.Ref<HTMLElement>;
 }
 
-export function EndpointDetail({ endpoint, described, ref }: Props) {
-  const [language, setLanguage] = useState<"fetch" | "curl">("fetch");
-  const [values, setValues] = useState<"example" | "template">("example");
-
-  const request = values === "example" ? endpoint.example : endpoint.template;
-  const snippet = language === "fetch" ? toFetch(request) : toCurl(request);
+export function EndpointDetail({ endpoint, described, codeView, onCodeViewChange, ref }: Props) {
+  const request = codeView.values === "example" ? endpoint.example : endpoint.template;
+  const snippet = codeView.language === "fetch" ? toFetch(request) : toCurl(request);
   const facts = [
     endpoint.host,
     endpoint.callCount === 1 ? "1 call" : `${endpoint.callCount} calls`,
@@ -29,17 +31,8 @@ export function EndpointDetail({ endpoint, described, ref }: Props) {
   return (
     <article ref={ref} className={`${cardClass} min-w-0 scroll-mt-4 divide-y divide-slate-200`}>
       <header className="flex flex-col gap-2 p-5">
-        <h3 className="flex items-start">
-          <Method method={endpoint.method} />
-          <span className="min-w-0 font-mono text-sm leading-5 font-semibold break-all text-slate-900">
-            {endpoint.path}
-            {endpoint.discriminator && (
-              <span className="font-normal text-slate-600">
-                {" "}
-                [{endpoint.discriminator.name}={endpoint.discriminator.value}]
-              </span>
-            )}
-          </span>
+        <h3>
+          <EndpointTitle endpoint={endpoint} className="text-sm font-semibold text-slate-900" />
         </h3>
         {described && (
           <p className="max-w-prose text-sm leading-6 text-slate-700">
@@ -110,17 +103,27 @@ export function EndpointDetail({ endpoint, described, ref }: Props) {
 
       <Section title="Request code">
         <div className="mb-3 flex flex-wrap items-center gap-2">
-          <Toggle label="Language" value={language} options={["fetch", "curl"]} onChange={setLanguage} />
-          <Toggle label="Values" value={values} options={["example", "template"]} onChange={setValues} />
+          <Toggle
+            label="Language"
+            value={codeView.language}
+            options={["fetch", "curl"]}
+            onChange={(language) => onCodeViewChange({ ...codeView, language })}
+          />
+          <Toggle
+            label="Values"
+            value={codeView.values}
+            options={["example", "template"]}
+            onChange={(values) => onCodeViewChange({ ...codeView, values })}
+          />
           <span className="ml-auto">
             <CopyButton text={() => snippet} />
           </span>
         </div>
         <Code text={snippet} />
         <p className="mt-2 max-w-prose text-xs leading-5 text-slate-600">
-          {values === "example"
+          {codeView.values === "example"
             ? "Captured values. Credentials are masked by name and pattern, which is best-effort, and the rest may include patient data. Keep this on screen."
-            : "Values are replaced by typed placeholders. Paths and field names are kept as captured, so read them before sharing."}
+            : "Values are replaced by typed placeholders. The host, path, operation name and field names are kept as captured, so read them before sharing."}
         </p>
       </Section>
     </article>
@@ -141,11 +144,9 @@ function Section(props: { title: string; contentType?: string; hint?: string; ch
 }
 
 function Code({ text }: { text: string }) {
+  // The browser makes a scrolling block focusable for keyboard users, so it needs the focus ring.
   return (
-    <pre
-      tabIndex={0}
-      className={`max-h-80 overflow-auto rounded-md border border-slate-200 bg-slate-50 p-3 font-mono text-xs leading-5 text-slate-800 ${focusRing}`}
-    >
+    <pre className={`${focusRing} max-h-80 overflow-auto rounded-md border border-slate-200 bg-slate-50 p-3 font-mono text-xs leading-5 text-slate-800`}>
       {text}
     </pre>
   );
