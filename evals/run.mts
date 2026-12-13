@@ -1,8 +1,9 @@
-// Measures how often the right endpoint is ranked first, for the built-in
-// ranking with and without marker values, and for the LLM (which never sees
-// values, with or without markers). Run with: npm run eval
+// Measures how often the right endpoint comes first: for the built-in ranking
+// and for the LLM, each without and with marker values. The LLM gets what the
+// app sends it, which with markers includes a flag on the endpoints that carried one.
+// Run with: npm run eval
 //
-// The LLM column needs OPENAI_API_KEY (read from .env.local if present).
+// The LLM columns need OPENAI_API_KEY (read from .env.local if present).
 
 import { existsSync, readFileSync } from "node:fs";
 import OpenAI from "openai";
@@ -39,14 +40,19 @@ async function llmPick(analysis: Analysis, workflow: string): Promise<string> {
   return topTitle(analysis, explanation.candidates[0]?.endpointId ?? "");
 }
 
-const columns = ["heuristic, no markers", "heuristic + markers", "LLM, no markers"] as const;
-const correct = [0, 0, 0];
+const columns = ["built-in, no markers", "built-in + markers", "LLM, no markers", "LLM + markers"];
+const correct = columns.map(() => 0);
 
 for (const testCase of cases) {
   const har = parseHar(readFileSync(testCase.har, "utf8"));
   const unmarked = analyze(har);
   const marked = analyze(har, testCase.markers);
-  const picks = [topTitle(unmarked), topTitle(marked), await llmPick(unmarked, testCase.workflow)];
+  const picks = [
+    topTitle(unmarked),
+    topTitle(marked),
+    await llmPick(unmarked, testCase.workflow),
+    await llmPick(marked, testCase.workflow),
+  ];
 
   console.log(`\n${testCase.workflow}  (${testCase.har})\n  expected: ${testCase.expected}`);
   picks.forEach((pick, i) => {
@@ -58,6 +64,6 @@ for (const testCase of cases) {
 
 console.log(`\nTop-1 accuracy over ${cases.length} cases${client ? ` (model: ${model})` : ""}`);
 columns.forEach((column, i) => {
-  const skipped = i === 2 && !client;
-  console.log(`  ${column.padEnd(24)} ${skipped ? "skipped: no OPENAI_API_KEY" : `${correct[i]}/${cases.length}`}`);
+  const skipped = column.startsWith("LLM") && !client;
+  console.log(`  ${column.padEnd(22)} ${skipped ? "skipped: no OPENAI_API_KEY" : `${correct[i]}/${cases.length}`}`);
 });

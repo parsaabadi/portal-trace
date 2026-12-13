@@ -18,6 +18,12 @@
     "expected": "POST /interface/main/calendar/add_edit_event.php [form_action=delete]"
   },
   {
+    "har": "public/samples/synthetic-legacy.har",
+    "workflow": "Save a new appointment",
+    "markers": ["ZZTEST"],
+    "expected": "POST /interface/main/calendar/add_edit_event.php [form_action=save]"
+  },
+  {
     "har": "public/samples/openmrs-patient-search.har",
     "workflow": "Search for a patient by name",
     "markers": ["ZZTEST"],
