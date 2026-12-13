@@ -138,6 +138,35 @@ describe("privacy: hostile or unusual captures", () => {
     const [endpoint] = analyze(har(entry(`${site}/api/items`, { requestHeaders: { "X-Api-Key": "k-123456789" } }))).endpoints;
     expect(endpoint.auth.map((a) => a.kind)).toEqual(["api-key"]);
     expect(toCurl(endpoint.example)).not.toContain("Cookie");
+
+    const idempotent = analyze(har(entry(`${site}/api/items`, { method: "POST", json: { a: 1 }, requestHeaders: { "Idempotency-Key": "9f1c2d3e4b5a" } })));
+    expect(idempotent.endpoints[0].auth.map((a) => a.kind)).toEqual(["stripped"]);
+  });
+
+  it("does not send a marker used as a field name, or a query parameter written without a name", () => {
+    const capture = har(entry(`${site}/lookup.php?smith&page=2`, { response: { byName: { [MARKER]: { id: 1 } } } }));
+    const analysis = analyze(capture, [MARKER]);
+    const leaving = JSON.stringify(toCatalog(analysis)) + toMarkdown(analysis, "wf");
+    expect(leaving).not.toContain(MARKER);
+    expect(leaving).not.toContain("smith");
+    expect(leaving).toContain("page");
+  });
+
+  it("keeps data out of the names in the authentication details", () => {
+    const cookie = "CognitoIdentityServiceProvider.4a1b.jane.doe@clinic.org.idToken=abc; PHPSESSID=1; [click](https://evil.example)=1";
+    const [endpoint] = analyze(har(entry(`${site}/api/items`, { requestHeaders: { Cookie: cookie } }))).endpoints;
+    expect(endpoint.auth.map((a) => a.detail)).toEqual(["Cookies sent: {key}, PHPSESSID"]);
+  });
+
+  it("keeps a header value in a template only when it is a media type or XMLHttpRequest", () => {
+    const requestHeaders = { "X-Requested-With": "jane.doe", "Content-Type": "application/json; profile=mrn-AB12", Accept: "application/json" };
+    const [endpoint] = analyze(har(entry(`${site}/api/items`, { method: "POST", json: { a: 1 }, requestHeaders }))).endpoints;
+    expect(endpoint.template.headers).toEqual([
+      { name: "X-Requested-With", value: "<value>" },
+      { name: "Content-Type", value: "<value>" },
+      { name: "Accept", value: "application/json" },
+      { name: "Cookie", value: "<SESSION_COOKIE>" },
+    ]);
   });
 });
 
@@ -255,12 +284,16 @@ describe("analyze: endpoint details", () => {
     const url = "https://portal.clinic.example/api/appointments";
     const capture = har(
       entry("https://portal.clinic.example/api/patients", { response: { uuid: PATIENT_UUID } }),
-      entry(url, { method: "POST", json: { patientUuid: PATIENT_UUID, reason: "check-up" }, status: 201 }),
-      entry(url, { method: "POST", json: {}, status: 403 }),
+      entry(url, { method: "POST", json: { patientUuid: PATIENT_UUID, reason: "check-up" }, status: 201, response: { id: 7 } }),
+      entry(url, { method: "POST", json: {}, status: 403, response: { error: "Invalid CSRF token" } }),
     );
     const [endpoint] = analyze(capture).endpoints;
     expect(endpoint.example.body).toEqual({ kind: "json", value: { patientUuid: PATIENT_UUID, reason: "check-up" } });
     expect(endpoint.prerequisites.map((p) => p.usedIn)).toEqual(["body patientUuid"]);
+    expect(endpoint.response.shape).toEqual({ kind: "object", fields: { id: { shape: { kind: "number" } } } });
+    expect(endpoint.requestBody?.shape).toEqual(
+      { kind: "object", fields: { patientUuid: { shape: { kind: "string", format: "uuid" } }, reason: { shape: { kind: "string" } } } },
+    );
 
     const [rejected] = analyze(har(entry(url, { method: "POST", json: { reason: "check-up" }, status: 422 }))).endpoints;
     expect(rejected.example.body).toEqual({ kind: "json", value: { reason: "check-up" } });

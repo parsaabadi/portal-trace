@@ -27,9 +27,15 @@ export const DATA_KEY = "{key}";
 // A field name is kept only if it looks like one. Maps keyed by data
 // ({"jane@example.com": {...}}, {"10432": {...}}) would otherwise leak their
 // keys as "structure". Up to two digits are allowed, as in "address2".
-export function fieldName(name: string): string {
+// A name that contains a marker is something the user typed, so it is data too.
+export function fieldName(name: string, markers: string[] = []): string {
   const looksLikeName = /^[A-Za-z_$][\w$.\-[\]]{0,63}$/.test(name) && (name.match(/\d/g) ?? []).length <= 2;
-  return looksLikeName ? name : DATA_KEY;
+  return looksLikeName && !mentionsMarker(name, markers) ? name : DATA_KEY;
+}
+
+export function mentionsMarker(text: string, markers: string[]): boolean {
+  const lower = text.toLowerCase();
+  return markers.some((marker) => lower.includes(marker.toLowerCase()));
 }
 
 // Field names come from the capture, so they can be "__proto__" or
@@ -38,13 +44,12 @@ function emptyFields(): Record<string, Field> {
   return Object.create(null);
 }
 
-function addField(fields: Record<string, Field>, rawName: string, shape: Shape): void {
-  const name = fieldName(rawName);
+function addField(fields: Record<string, Field>, name: string, shape: Shape): void {
   const existing = fields[name];
   fields[name] = existing ? { ...existing, shape: mergeShapes(existing.shape, shape) } : { shape };
 }
 
-export function inferShape(value: unknown, depth = 0): Shape {
+export function inferShape(value: unknown, markers: string[] = [], depth = 0): Shape {
   if (value === null || value === undefined) return { kind: "null" };
   if (typeof value === "boolean") return { kind: "boolean" };
   if (typeof value === "number") return { kind: "number" };
@@ -52,12 +57,12 @@ export function inferShape(value: unknown, depth = 0): Shape {
   if (depth >= MAX_DEPTH) return { kind: "mixed" };
 
   if (Array.isArray(value)) {
-    return { kind: "array", items: mergeAll(value.slice(0, MAX_ARRAY_SAMPLES).map((item) => inferShape(item, depth + 1))) };
+    return { kind: "array", items: mergeAll(value.slice(0, MAX_ARRAY_SAMPLES).map((item) => inferShape(item, markers, depth + 1))) };
   }
 
   const fields = emptyFields();
   for (const [name, fieldValue] of Object.entries(value)) {
-    addField(fields, name, inferShape(fieldValue, depth + 1));
+    addField(fields, fieldName(name, markers), inferShape(fieldValue, markers, depth + 1));
   }
   return { kind: "object", fields };
 }
@@ -68,9 +73,9 @@ function stringShape(value: string): Shape {
 }
 
 /** Shape of a flat list of fields, such as a query string or a form body. */
-export function fieldsShape(fields: { name: string; value: string }[]): Shape {
+export function fieldsShape(fields: { name: string; value: string }[], markers: string[] = []): Shape {
   const shape = { kind: "object" as const, fields: emptyFields() };
-  for (const { name, value } of fields) addField(shape.fields, name, stringShape(value));
+  for (const { name, value } of fields) addField(shape.fields, fieldName(name, markers), stringShape(value));
   return shape;
 }
 

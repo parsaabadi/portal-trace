@@ -1,5 +1,6 @@
 import { ApiCall, CallKind } from "./filter";
 import { asRecord } from "./har";
+import { mentionsMarker } from "./shape";
 
 /** A field whose value names the operation when many operations share one URL. */
 export interface Discriminator {
@@ -53,11 +54,6 @@ function isDataSegment(segment: string): boolean {
 
 function digitCount(text: string): number {
   return (text.match(/\d/g) ?? []).length;
-}
-
-export function mentionsMarker(text: string, markers: string[]): boolean {
-  const lower = text.toLowerCase();
-  return markers.some((marker) => lower.includes(marker.toLowerCase()));
 }
 
 export function templatePath(pathname: string, markers: string[] = []): string {

@@ -51,6 +51,8 @@ export function maskUrl(url: URL): string {
     .join("/");
   masked.username = "";
   masked.password = "";
+  // The fragment is never sent to the server, and after an OAuth redirect it holds a token.
+  masked.hash = "";
   // The URL class percent-encodes the mask's angle brackets; put them back so it reads the same everywhere.
   return masked.toString().replaceAll(encodeURIComponent(MASK), MASK);
 }

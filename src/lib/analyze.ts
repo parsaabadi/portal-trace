@@ -42,11 +42,14 @@ export interface Analysis {
 const MIN_MARKER_LENGTH = 3;
 const SESSION_COOKIE = "<SESSION_COOKIE>";
 const MEDIA_TYPE = /^[\w.+-]+\/[\w.+-]+$/;
-// Headers whose value describes the API rather than the user. Their value is
-// kept in templates when it is a plain media-type list or a word such as
-// "XMLHttpRequest"; anything else could be data.
-const DESCRIPTIVE_HEADERS = new Set(["content-type", "accept", "x-requested-with"]);
-const DESCRIPTIVE_VALUE = /^[\w/+.;=\-, *]{1,100}$/;
+// Headers whose value describes the API rather than the user. A template keeps
+// the value only in the form listed here; anything else could be data.
+const MEDIA_TYPE_LIST = /^[\w.+*-]+\/[\w.+*-]+(\s*[;,]\s*([\w.+*-]+\/[\w.+*-]+|q=[\d.]+|charset=[\w-]+))*$/i;
+const DESCRIPTIVE_HEADERS = new Map([
+  ["content-type", MEDIA_TYPE_LIST],
+  ["accept", MEDIA_TYPE_LIST],
+  ["x-requested-with", /^XMLHttpRequest$/],
+]);
 
 export function analyze(har: Har, markerInput: string[] = []): Analysis {
   const trimmed = [...new Set(markerInput.map((m) => m.trim()).filter(Boolean))];
@@ -109,9 +112,9 @@ function describeEndpoint(
   const latest = usable.findLast((call) => call.body.kind !== "none") ?? usable[usable.length - 1];
   const auth = detectAuth(latest, sanitized);
 
-  const query = mergeAll(calls.filter((c) => c.url.search).map((c) => fieldsShape(nameValues(c.url.searchParams))));
-  const bodyShape = mergeAll(calls.map(requestBodyShape).filter((shape) => shape !== undefined));
-  const responseShape = mergeAll(calls.map(responseBodyShape).filter((shape) => shape !== undefined));
+  const query = mergeAll(usable.filter((c) => c.url.search).map((c) => fieldsShape(queryFields(c.url), markers)));
+  const bodyShape = mergeAll(usable.map((c) => requestBodyShape(c, markers)).filter((shape) => shape !== undefined));
+  const responseShape = mergeAll(usable.map((c) => responseBodyShape(c, markers)).filter((shape) => shape !== undefined));
   const requestContentType = headerValue(latest.entry.request.headers, "content-type") ?? latest.entry.request.postData?.mimeType;
   const requestTexts = calls.map(requestSearchText);
   const responseTexts = calls.map((call) => call.responseText?.toLowerCase() ?? "");
@@ -140,17 +143,17 @@ function describeEndpoint(
   };
 }
 
-function requestBodyShape(call: ApiCall): Shape | undefined {
-  if (call.body.kind === "json") return inferShape(call.body.value);
-  if (call.body.kind === "form") return fieldsShape(call.body.fields);
+function requestBodyShape(call: ApiCall, markers: string[]): Shape | undefined {
+  if (call.body.kind === "json") return inferShape(call.body.value, markers);
+  if (call.body.kind === "form") return fieldsShape(call.body.fields, markers);
   return undefined;
 }
 
-function responseBodyShape(call: ApiCall): Shape | undefined {
+function responseBodyShape(call: ApiCall, markers: string[]): Shape | undefined {
   const text = call.responseText?.trim();
   if (!text || !/^[[{]/.test(text)) return undefined;
   try {
-    return inferShape(JSON.parse(text));
+    return inferShape(JSON.parse(text), markers);
   } catch {
     return undefined;
   }
@@ -237,7 +240,7 @@ function placeholderFields(shape: Shape | undefined, operation: Discriminator | 
 }
 
 function isDescriptive(header: NameValue): boolean {
-  return DESCRIPTIVE_HEADERS.has(header.name.toLowerCase()) && DESCRIPTIVE_VALUE.test(header.value);
+  return DESCRIPTIVE_HEADERS.get(header.name.toLowerCase())?.test(header.value) ?? false;
 }
 
 function credentialPlaceholder(headerName: string): string | undefined {
@@ -259,6 +262,8 @@ function mediaType(contentType: string | undefined): string {
   return MEDIA_TYPE.test(type) ? type : "unknown";
 }
 
-function nameValues(params: URLSearchParams): NameValue[] {
-  return [...params].map(([name, value]) => ({ name, value }));
+/** Query parameters as fields. One written without "=", as in "lookup.php?smith", is a value, not a name. */
+function queryFields(url: URL): NameValue[] {
+  const bare = new Set(url.search.slice(1).split("&").filter((part) => !part.includes("=")).map(safeDecode));
+  return [...url.searchParams].map(([name, value]) => ({ name: bare.has(name) ? DATA_KEY : name, value }));
 }

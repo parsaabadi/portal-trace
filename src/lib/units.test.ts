@@ -225,6 +225,7 @@ describe("masking", () => {
     expect(maskUrl(new URL("https://user:pw@a.example/x?access_token=abc&q=flu"))).toBe(`https://a.example/x?access_token=${MASK}&q=flu`);
     expect(maskUrl(new URL("https://a.example/verify/eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig/done"))).toBe(`https://a.example/verify/${MASK}/done`);
     expect(maskUrl(new URL("https://a.example/app/login.do;jsessionid=0A1B2C3D4E5F?x=1"))).toBe(`https://a.example/app/login.do;jsessionid=${MASK}?x=1`);
+    expect(maskUrl(new URL("https://a.example/callback#access_token=abc123"))).toBe("https://a.example/callback");
   });
 });
 

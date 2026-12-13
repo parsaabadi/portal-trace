@@ -1,7 +1,7 @@
-import { isIdSegment, mentionsMarker, templatePath } from "./endpoints";
+import { isIdSegment, templatePath } from "./endpoints";
 import { ApiCall, TextResponse } from "./filter";
 import { MASK, isSecret, isSensitiveName } from "./mask";
-import { detectFormat, fieldName } from "./shape";
+import { detectFormat, fieldName, mentionsMarker } from "./shape";
 
 /**
  * A request value that also appears in an earlier response, so the call
@@ -37,7 +37,7 @@ export function tracePrerequisites(
   const prerequisites: Prerequisite[] = [];
   const seen = new Set<string>();
 
-  for (const { usedIn, value, secret, inHeader } of requestValues(call)) {
+  for (const { usedIn, value, secret, inHeader } of requestValues(call, markers)) {
     if (seen.size >= MAX_VALUES) break;
     if (seen.has(value) || !isTraceable(value, secret, markers)) continue;
     seen.add(value);
@@ -92,8 +92,9 @@ interface RequestValue {
 
 type Location = "path" | "query" | "header" | "body";
 
-function requestValues(call: ApiCall): RequestValue[] {
+function requestValues(call: ApiCall, markers: string[]): RequestValue[] {
   const values: RequestValue[] = [];
+  const named = (name: string) => fieldName(name, markers);
   // `label` is what gets displayed and exported, so data-like field names are replaced in it;
   // `name` is the raw field name, used only to decide whether the value is a credential.
   const add = (location: Location, label: string, name: string, raw: string) =>
@@ -108,26 +109,32 @@ function requestValues(call: ApiCall): RequestValue[] {
   for (const segment of call.url.pathname.split("/")) {
     if (isIdSegment(segment)) add("path", "", "", segment);
   }
-  for (const [name, value] of call.url.searchParams) add("query", fieldName(name), name, value);
+  for (const [name, value] of call.url.searchParams) add("query", named(name), name, value);
   for (const header of call.entry.request.headers) {
-    if (!NOISE_HEADERS.test(header.name)) add("header", header.name, header.name, header.value);
+    if (!NOISE_HEADERS.test(header.name)) add("header", named(header.name), header.name, header.value);
   }
   if (call.body.kind === "form") {
-    for (const { name, value } of call.body.fields) add("body", fieldName(name), name, value);
+    for (const { name, value } of call.body.fields) add("body", named(name), name, value);
   }
-  if (call.body.kind === "json") collectJsonLeaves(call.body.value, "", "", (label, name, raw) => add("body", label, name, raw));
+  if (call.body.kind === "json") collectJsonLeaves(call.body.value, "", "", named, (label, name, raw) => add("body", label, name, raw));
   return values;
 }
 
-function collectJsonLeaves(value: unknown, label: string, name: string, add: (label: string, name: string, raw: string) => void): void {
+function collectJsonLeaves(
+  value: unknown,
+  label: string,
+  name: string,
+  named: (name: string) => string,
+  add: (label: string, name: string, raw: string) => void,
+): void {
   if (typeof value === "string" || typeof value === "number") {
     add(label, name, String(value));
   } else if (Array.isArray(value)) {
-    value.forEach((item) => collectJsonLeaves(item, label, name, add));
+    value.forEach((item) => collectJsonLeaves(item, label, name, named, add));
   } else if (value !== null && typeof value === "object") {
     for (const [key, child] of Object.entries(value)) {
       // Everything beneath a sensitive key stays sensitive, as in maskJson.
-      collectJsonLeaves(child, label ? `${label}.${fieldName(key)}` : fieldName(key), isSensitiveName(name) ? name : key, add);
+      collectJsonLeaves(child, label ? `${label}.${named(key)}` : named(key), isSensitiveName(name) ? name : key, named, add);
     }
   }
 }

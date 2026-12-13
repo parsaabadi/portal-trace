@@ -1,6 +1,7 @@
 import { ApiCall } from "./filter";
 import { Har, asRecord, headerValue } from "./har";
 import { isSensitiveName } from "./mask";
+import { fieldName } from "./shape";
 
 export interface AuthSignal {
   kind: "bearer" | "basic" | "cookie" | "csrf" | "api-key" | "stripped";
@@ -9,6 +10,8 @@ export interface AuthSignal {
 
 const CSRF_NAME = /csrf|xsrf|requestverificationtoken|authenticity_token/i;
 const CREDENTIAL_HEADERS = ["authorization", "cookie", "set-cookie"];
+// Headers that end in "key" without being one.
+const NOT_A_CREDENTIAL = /idempotency|websocket/;
 
 /**
  * Chrome's default "sanitized" HAR export removes the Cookie, Set-Cookie and
@@ -38,29 +41,31 @@ export function detectAuth(call: ApiCall, sanitized: boolean): AuthSignal[] {
     else signals.push({ kind: "bearer", detail: `Authorization header, ${scheme === "bearer" ? "Bearer token" : "custom scheme"}` });
   }
 
+  // The details below are shown and exported, so every captured name in them goes through fieldName:
+  // a cookie name can hold a user name, as Cognito's do.
   const cookie = headerValue(headers, "cookie");
   if (cookie) {
-    const names = cookie.split(";").filter((part) => part.includes("=")).map((part) => part.split("=")[0].trim());
-    signals.push({ kind: "cookie", detail: `Cookies sent: ${names.join(", ")}` });
+    const names = cookie.split(";").filter((part) => part.includes("=")).map((part) => fieldName(part.split("=")[0].trim()));
+    signals.push({ kind: "cookie", detail: `Cookies sent: ${[...new Set(names)].join(", ")}` });
   }
 
   for (const header of headers) {
     const name = header.name.toLowerCase();
     if (CREDENTIAL_HEADERS.includes(name) || name.startsWith(":")) continue;
-    if (CSRF_NAME.test(name)) signals.push({ kind: "csrf", detail: `CSRF token in header ${header.name}` });
+    if (CSRF_NAME.test(name)) signals.push({ kind: "csrf", detail: `CSRF token in header ${fieldName(header.name)}` });
     // Judged by the header's name alone, so worded as a guess.
-    else if (isSensitiveName(name)) signals.push({ kind: "api-key", detail: `Header ${header.name} looks like a credential` });
+    else if (isSensitiveName(name) && !NOT_A_CREDENTIAL.test(name)) {
+      signals.push({ kind: "api-key", detail: `Header ${fieldName(header.name)} looks like a credential` });
+    }
   }
 
-  // CSRF_NAME is tested against the whole label; "query parameter" and "field" cannot match it.
   const fields = [
-    ...[...call.url.searchParams.keys()].map((name) => `query parameter ${name}`),
-    ...(call.body.kind === "form" ? call.body.fields.map((f) => `form field ${f.name}`) : []),
-    ...(call.body.kind === "json" ? Object.keys(asRecord(call.body.value) ?? {}).map((name) => `body field ${name}`) : []),
+    ...[...call.url.searchParams.keys()].map((name) => ({ where: "query parameter", name })),
+    ...(call.body.kind === "form" ? call.body.fields.map((f) => ({ where: "form field", name: f.name })) : []),
+    ...(call.body.kind === "json" ? Object.keys(asRecord(call.body.value) ?? {}).map((name) => ({ where: "body field", name })) : []),
   ];
-  for (const field of new Set(fields)) {
-    if (CSRF_NAME.test(field)) signals.push({ kind: "csrf", detail: `CSRF token in ${field}` });
-  }
+  const csrfFields = fields.filter((field) => CSRF_NAME.test(field.name)).map((field) => `${field.where} ${fieldName(field.name)}`);
+  for (const field of new Set(csrfFields)) signals.push({ kind: "csrf", detail: `CSRF token in ${field}` });
 
   // A header-token API has its credential in plain sight; nothing was stripped from it.
   if (sanitized && !signals.some((signal) => signal.kind === "api-key")) {
