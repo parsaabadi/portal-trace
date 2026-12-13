@@ -17,7 +17,7 @@ export function EndpointList({ endpoints, explanation, selectedId, onSelect }: P
     <ol className={`${cardClass} overflow-y-auto lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)]`}>
       {endpoints.map((endpoint, index) => {
         const selected = endpoint.id === selectedId;
-        const failed = endpoint.statuses.some((status) => status === 0 || status >= 400);
+        const failed = endpoint.statuses.every((status) => status === 0 || status >= 400);
         const facts = [
           names.get(endpoint.id),
           endpoint.callCount === 1 ? "1 call" : `${endpoint.callCount} calls`,
