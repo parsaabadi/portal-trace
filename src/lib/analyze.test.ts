@@ -162,6 +162,24 @@ describe("privacy: hostile or unusual captures", () => {
     const cookie = "CognitoIdentityServiceProvider.4a1b.jane.doe@clinic.org.idToken=abc; PHPSESSID=1; [click](https://evil.example)=1";
     const [endpoint] = analyze(har(entry(`${site}/api/items`, { requestHeaders: { Cookie: cookie } }))).endpoints;
     expect(endpoint.auth.map((a) => a.detail)).toEqual(["Cookies sent: {key}, PHPSESSID"]);
+
+    const requestHeaders = { Cookie: "zztestuser=1; sid=2", "X-ZZTEST-Token": "k" };
+    const [marked] = analyze(har(entry(`${site}/api/items`, { requestHeaders })), [MARKER]).endpoints;
+    expect(marked.auth.map((a) => a.detail)).toEqual(["Cookies sent: {key}, sid", "Header {key} looks like a credential"]);
+  });
+
+  it("reports a credential passed in the query string, next to the note that the capture has no credential headers", () => {
+    const [endpoint] = analyze(har(entry(`${site}/api/patients?api_key=abcd1234efgh5678&q=x`))).endpoints;
+    expect(endpoint.auth.map((a) => a.detail)).toEqual([
+      "No Cookie or Authorization header in this capture, as in a sanitized export, which removes both. The call probably needs a session cookie or an Authorization token.",
+      "Query parameter api_key looks like a credential",
+    ]);
+  });
+
+  it("reports an overlong media type as unknown, so the route still accepts the request", () => {
+    const analysis = analyze(har(entry(`${site}/api/items`, { responseType: `application/vnd.${"a".repeat(120)}+json`, response: {} })));
+    expect(analysis.endpoints[0].response.contentType).toBe("unknown");
+    expect(explainRequestSchema.safeParse({ workflow: "x", catalog: toCatalog(analysis) }).success).toBe(true);
   });
 
   it("keeps a header value in a template only when it is a media type or XMLHttpRequest", () => {

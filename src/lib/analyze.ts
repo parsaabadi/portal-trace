@@ -49,6 +49,8 @@ const MIN_MARKER_LENGTH = 3;
 const SESSION_COOKIE = "<SESSION_COOKIE>";
 const UNKNOWN_URL = "<FORM_ACTION_URL>";
 const MEDIA_TYPE = /^[\w.+-]+\/[\w.+-]+$/;
+// The route's schema accepts 100 characters. A longer one would make it refuse the whole request.
+const MAX_MEDIA_TYPE_CHARS = 100;
 // Headers whose value describes the API rather than the user. A template keeps
 // the value only in the form listed here; anything else could be data.
 const MEDIA_TYPE_LIST = /^[\w.+*-]+\/[\w.+*-]+(\s*[;,]\s*([\w.+*-]+\/[\w.+*-]+|q=[\d.]+|charset=[\w-]+))*$/i;
@@ -117,7 +119,7 @@ function describeEndpoint(
   const succeeded = calls.filter((call) => call.entry.response.status >= 200 && call.entry.response.status < 400);
   const usable = succeeded.length > 0 ? succeeded : calls;
   const latest = usable.findLast((call) => call.body.kind !== "none") ?? usable[usable.length - 1];
-  const auth = detectAuth(latest, sanitized);
+  const auth = detectAuth(latest, sanitized, markers);
 
   const query = mergeAll(usable.filter((c) => c.url.search).map((c) => fieldsShape(queryFields(c.url), markers)));
   const bodyShape = mergeAll(usable.map((c) => requestBodyShape(c, markers)).filter((shape) => shape !== undefined));
@@ -270,10 +272,10 @@ function isMultipart(call: ApiCall): boolean {
   return /multipart/i.test(call.entry.request.postData?.mimeType ?? "");
 }
 
-/** The bare media type, or "unknown". The capture's value is not passed through unless it is one. */
+/** The bare media type, or "unknown". The capture's value is not passed through unless it is one of ordinary length. */
 function mediaType(contentType: string | undefined): string {
   const type = contentType?.split(";")[0].trim().toLowerCase() ?? "";
-  return MEDIA_TYPE.test(type) ? type : "unknown";
+  return MEDIA_TYPE.test(type) && type.length <= MAX_MEDIA_TYPE_CHARS ? type : "unknown";
 }
 
 /** Query parameters as fields. One written without "=", as in "lookup.php?smith", is a value, not a name. */
