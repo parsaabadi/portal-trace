@@ -206,6 +206,13 @@ describe("shapes", () => {
     expect(() => mergeShapes(fieldsShape([{ name: "constructor", value: "1" }]), fieldsShape([{ name: "toString", value: "2" }]))).not.toThrow();
   });
 
+  it("keeps field names that only look unusual: FHIR modifiers, bracket syntax, WebForms control IDs", () => {
+    const names = ["_include:iterate", "patient[name]", "tags[]", "address.line1", "ctl00$ContentPlaceHolder1$txtName"];
+    const shape = fieldsShape(names.map((name) => ({ name, value: "x" })));
+    expect(shape.kind === "object" && Object.keys(shape.fields)).toEqual(names);
+    expect(formatShape(fieldsShape([{ name: "JaneDoe1980-02-03", value: "x" }, { name: "visit$10432", value: "x" }]))).toBe('{\n  "{key}": string\n}');
+  });
+
   it("detects formats on short strings only", () => {
     expect(detectFormat("1".repeat(100))).toBe("numeric");
     expect(detectFormat("1".repeat(101))).toBeUndefined();

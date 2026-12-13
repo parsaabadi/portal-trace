@@ -90,6 +90,12 @@ describe("privacy", () => {
     const capture = har(entry(`https://portal.clinic.example/api/search/${MARKER}%20Patient/visits`));
     expect(analyze(capture, [MARKER]).endpoints[0].path).toBe("/api/search/{value}/visits");
   });
+
+  it("finds a marker with a space when the path carries it with a plus sign", () => {
+    const [endpoint] = analyze(har(entry("https://portal.clinic.example/api/search/John+Smith/visits")), ["John Smith"]).endpoints;
+    expect(endpoint.path).toBe("/api/search/{value}/visits");
+    expect(endpoint.markersInRequest).toEqual(["John Smith"]);
+  });
 });
 
 describe("privacy: hostile or unusual captures", () => {
@@ -253,6 +259,19 @@ describe("operations that share a URL", () => {
       "POST /visit.aspx [__EVENTTARGET=ctl00$Main$btnDelete]",
       "POST /visit.aspx [__EVENTTARGET=ctl00$Main$btnSave]",
     ]);
+  });
+
+  it("splits WebForms postbacks whose control IDs carry digits in several parts, and keeps their field names", () => {
+    const postBack = (target: string) =>
+      entry(`${site}/Patient.aspx`, { method: "POST", type: "document", form: { __EVENTTARGET: target, "ctl00$ContentPlaceHolder1$txtName": "x" } });
+    const endpoints = analyze(har(postBack("ctl00$ContentPlaceHolder1$btnSave"), postBack("ctl00$ContentPlaceHolder1$btnDelete"))).endpoints;
+    expect(endpoints.map(title).sort()).toEqual([
+      "POST /Patient.aspx [__EVENTTARGET=ctl00$ContentPlaceHolder1$btnDelete]",
+      "POST /Patient.aspx [__EVENTTARGET=ctl00$ContentPlaceHolder1$btnSave]",
+    ]);
+    expect(toFetch(endpoints[0].template)).toContain('body.append("ctl00$ContentPlaceHolder1$txtName", "<string>");');
+    // A date or a record number under the same field is still data, not an operation.
+    expect(analyze(har(postBack("visit$2026$0203"), postBack("visit$10432"))).endpoints.map(title)).toEqual(["POST /Patient.aspx"]);
   });
 });
 

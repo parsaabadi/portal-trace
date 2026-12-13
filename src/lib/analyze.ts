@@ -173,7 +173,8 @@ function requestSearchText(call: ApiCall): string {
   if (call.body.kind === "json") body = JSON.stringify(call.body.value);
   if (call.body.kind === "form") body = call.body.fields.map((field) => field.value).join("\n");
   if (call.body.kind === "text") body = call.body.text;
-  return [safeDecode(call.url.pathname), ...[...call.url.searchParams].flat(), body].join("\n").toLowerCase();
+  const path = safeDecode(call.url.pathname);
+  return [path, path.replaceAll("+", " "), ...[...call.url.searchParams].flat(), body].join("\n").toLowerCase();
 }
 
 function exampleRequest(call: ApiCall, auth: AuthSignal[]): SnippetRequest {

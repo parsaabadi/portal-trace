@@ -29,8 +29,16 @@ export const DATA_KEY = "{key}";
 // keys as "structure". Up to two digits are allowed, as in "address2".
 // A name that contains a marker is something the user typed, so it is data too.
 export function fieldName(name: string, markers: string[] = []): string {
-  const looksLikeName = /^[A-Za-z_$][\w$.\-[\]]{0,63}$/.test(name) && (name.match(/\d/g) ?? []).length <= 2;
+  const looksLikeName = /^[A-Za-z_$][\w$.:\-[\]]{0,63}$/.test(name) && hasFewDigits(name);
   return looksLikeName && !mentionsMarker(name, markers) ? name : DATA_KEY;
+}
+
+/**
+ * At most two digits, the rule that tells a name from data. ASP.NET WebForms joins control IDs
+ * with "$" ("ctl00$ContentPlaceHolder1$btnSave"), so each part is counted on its own.
+ */
+export function hasFewDigits(name: string): boolean {
+  return name.split("$").every((part) => (part.match(/\d/g) ?? []).length <= 2);
 }
 
 export function mentionsMarker(text: string, markers: string[]): boolean {

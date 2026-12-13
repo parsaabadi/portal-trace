@@ -1,6 +1,6 @@
 import { ApiCall, CallKind } from "./filter";
 import { asRecord } from "./har";
-import { mentionsMarker } from "./shape";
+import { hasFewDigits, mentionsMarker } from "./shape";
 
 /** A field whose value names the operation when many operations share one URL. */
 export interface Discriminator {
@@ -33,11 +33,11 @@ const DISCRIMINATOR_NAMES = new Set([
 ]);
 
 // Operation names look like identifiers with at most two digits: "savePatient",
-// "GetPatientV2", "ctl00$Main$btnSave". Anything else under these field names
+// "GetPatientV2", or two per part of a WebForms control ID such as
+// "ctl00$ContentPlaceHolder1$btnSave". Anything else under these field names
 // is treated as data, so an ID or a date in an "action" field never becomes a
 // label that is sent to the LLM.
 const OPERATION_NAME = /^[A-Za-z_$][\w.$:-]{0,79}$/;
-const MAX_NAME_DIGITS = 2;
 
 const ID_SEGMENT = /^(\d+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{16,})$/i;
 
@@ -49,11 +49,7 @@ export function isIdSegment(segment: string): boolean {
 // percent-encoded text ("Smith%20John"), or anything with three or more digits
 // (dates, phone numbers, record numbers). "v1", "R4" and "oauth2" stay.
 function isDataSegment(segment: string): boolean {
-  return /[@%]/.test(segment) || digitCount(segment) > MAX_NAME_DIGITS;
-}
-
-function digitCount(text: string): number {
-  return (text.match(/\d/g) ?? []).length;
+  return /[@%]/.test(segment) || (segment.match(/\d/g) ?? []).length > 2;
 }
 
 export function templatePath(pathname: string, markers: string[] = []): string {
@@ -63,7 +59,9 @@ export function templatePath(pathname: string, markers: string[] = []): string {
       // Path parameters (";jsessionid=…") are not part of the route.
       const segment = raw.split(";")[0];
       if (isIdSegment(segment)) return "{id}";
-      if (isDataSegment(segment) || mentionsMarker(safeDecode(segment), markers)) return "{value}";
+      // Some servers read "+" in a path as a space, so a typed "John Smith" can arrive as "John+Smith".
+      const decoded = safeDecode(segment);
+      if (isDataSegment(segment) || mentionsMarker(decoded, markers) || mentionsMarker(decoded.replaceAll("+", " "), markers)) return "{value}";
       return segment;
     })
     .join("/");
@@ -84,7 +82,7 @@ function findDiscriminator(call: ApiCall, markers: string[]): Discriminator | un
 }
 
 function isOperationName(value: string, markers: string[]): boolean {
-  return OPERATION_NAME.test(value) && digitCount(value) <= MAX_NAME_DIGITS && !mentionsMarker(value, markers);
+  return OPERATION_NAME.test(value) && hasFewDigits(value) && !mentionsMarker(value, markers);
 }
 
 export function groupCalls(calls: ApiCall[], markers: string[]): EndpointGroup[] {
