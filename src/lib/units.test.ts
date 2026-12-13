@@ -277,9 +277,54 @@ describe("snippets", () => {
     expect(curl).toContain(`--data-raw 'it'\\''s; rm -rf /'`);
   });
 
-  it("stops curl from expanding braces and brackets in the URL, and omits -X for GET", () => {
+  it("quotes the URL, every header and every form field", () => {
+    const curl = toCurl({
+      method: "POST",
+      url: "https://a.example/it's/x",
+      headers: [{ name: "X-Note", value: "a'; touch /tmp/pwned #" }],
+      body: { kind: "form", fields: [{ name: "note", value: "v'; touch /tmp/pwned #" }], multipart: false },
+    });
+    expect(curl).toContain(`'https://a.example/it'\\''s/x'`);
+    expect(curl).toContain(`-H 'X-Note: a'\\''; touch /tmp/pwned #'`);
+    expect(curl).toContain(`--data-urlencode 'note=v'\\''; touch /tmp/pwned #'`);
+  });
+
+  it("removes control characters, which a terminal takes as key presses", () => {
+    const interrupt = "\x03";
+    const curl = toCurl({
+      method: "POST",
+      url: `https://a.example/x${interrupt}`,
+      headers: [{ name: "X-Note", value: `a${interrupt}b` }],
+      body: { kind: "form", fields: [{ name: "note", value: `x${interrupt}touch pwned\n` }], multipart: false },
+    });
+    expect(curl).not.toContain(interrupt);
+    expect(curl).toContain("--data-urlencode 'note=xtouch pwned\n'");
+
+    const entries = [{ request: { method: "GET", url: "https://a.example/x", headers: [{ name: "X-Note", value: `a${interrupt}\x1b[2Jb` }] }, response: { status: 200 } }];
+    expect(parseHar(JSON.stringify({ log: { entries } })).log.entries[0].request.headers[0].value).toBe("a [2Jb");
+  });
+
+  it("encodes form field names for curl, which encodes only the values", () => {
+    const fields = [{ name: "first name", value: "a b" }, { name: "q&a", value: "1" }, { name: "tags[]", value: "x" }];
+    const curl = toCurl({ method: "POST", url: "https://a.example/x", headers: [], body: { kind: "form", fields, multipart: false } });
+    expect(curl).toContain("--data-urlencode 'first%20name=a b'");
+    expect(curl).toContain("--data-urlencode 'q%26a=1'");
+    expect(curl).toContain("--data-urlencode 'tags%5B%5D=x'");
+  });
+
+  it("names the JSON content type when the capture did not record the header", () => {
+    const request = { method: "POST", url: "https://a.example/x", headers: [], body: { kind: "json" as const, value: { a: 1 } } };
+    expect(toCurl(request)).toContain("-H 'Content-Type: application/json'");
+    expect(toFetch(request)).toContain('"Content-Type": "application/json"');
+
+    const recorded = { ...request, headers: [{ name: "content-type", value: "application/vnd.api+json" }] };
+    expect(toCurl(recorded)).not.toContain("Content-Type: application/json");
+  });
+
+  it("stops curl from expanding braces and brackets in the URL, omits -X for GET and uses -I for HEAD", () => {
     const request = { method: "GET", url: "https://a.example/patients/{id}?filter[status]=open", headers: [], body: { kind: "none" as const } };
     expect(toCurl(request)).toBe("curl --globoff 'https://a.example/patients/{id}?filter[status]=open'");
+    expect(toCurl({ ...request, method: "HEAD", url: "https://a.example/x" })).toBe("curl --globoff -I 'https://a.example/x'");
   });
 
   it("sends the session cookie from the browser instead of setting a Cookie header in fetch code", () => {

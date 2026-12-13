@@ -23,7 +23,8 @@ export function isBrowserHeader(header: NameValue): boolean {
 
 export function toCurl(request: SnippetRequest): string {
   // --globoff: curl otherwise expands {} and [] in the URL, which templated paths and PHP-style queries contain.
-  const method = request.method === "GET" ? "" : ` -X ${request.method}`;
+  // -I, not -X HEAD: with -X curl still waits for a body that a HEAD response never sends.
+  const method = request.method === "GET" ? "" : request.method === "HEAD" ? " -I" : ` -X ${request.method}`;
   const parts = [`curl --globoff${method} ${shellQuote(request.url)}`];
   for (const header of sentHeaders(request)) parts.push(`-H ${shellQuote(`${header.name}: ${header.value}`)}`);
 
@@ -32,8 +33,14 @@ export function toCurl(request: SnippetRequest): string {
   if (body.kind === "text") parts.push(`--data-raw ${shellQuote(body.text)}`);
   if (body.kind === "form") {
     // --form-string, not -F: with -F a value starting with "@" makes curl upload a local file.
-    const flag = body.multipart ? "--form-string" : "--data-urlencode";
-    for (const field of body.fields) parts.push(`${flag} ${shellQuote(`${field.name}=${field.value}`)}`);
+    // --data-urlencode encodes the value only, so the name is encoded here.
+    for (const field of body.fields) {
+      parts.push(
+        body.multipart
+          ? `--form-string ${shellQuote(`${field.name}=${field.value}`)}`
+          : `--data-urlencode ${shellQuote(`${encodeURIComponent(field.name)}=${field.value}`)}`,
+      );
+    }
   }
   return parts.join(" \\\n  ");
 }
@@ -67,13 +74,21 @@ export function toFetch(request: SnippetRequest): string {
 // curl and fetch generate the Content-Type of a form body themselves, and a
 // copied multipart header would carry a boundary that no longer matches.
 function sentHeaders(request: SnippetRequest): NameValue[] {
-  return request.body.kind === "form"
-    ? request.headers.filter((h) => h.name.toLowerCase() !== "content-type")
-    : request.headers;
+  const isContentType = (header: NameValue) => header.name.toLowerCase() === "content-type";
+  if (request.body.kind === "form") return request.headers.filter((h) => !isContentType(h));
+  // Without the header curl sends a JSON body as a form and fetch sends it as text/plain.
+  if (request.body.kind === "json" && !request.headers.some(isContentType)) {
+    return [...request.headers, { name: "Content-Type", value: "application/json" }];
+  }
+  return request.headers;
 }
 
+// A control character pasted into a terminal acts as a key press: Ctrl-C abandons the quoted
+// line, and whatever follows it runs as a command. Tabs and newlines stay inside the quotes.
+const CONTROL_CHARACTERS = /[\x00-\x08\x0b-\x1f\x7f]/g;
+
 function shellQuote(text: string): string {
-  return `'${text.replaceAll("'", `'\\''`)}'`;
+  return `'${text.replace(CONTROL_CHARACTERS, "").replaceAll("'", `'\\''`)}'`;
 }
 
 function indent(text: string): string {

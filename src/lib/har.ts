@@ -107,7 +107,7 @@ function toNameValues(list: unknown): NameValue[] {
 function toHeaders(list: unknown): NameValue[] {
   return toNameValues(list)
     .filter((header) => HEADER_NAME.test(header.name))
-    .map((header) => ({ name: header.name, value: header.value.replace(/[\r\n\0]+/g, " ") }));
+    .map((header) => ({ name: header.name, value: header.value.replace(/[\x00-\x1f\x7f]+/g, " ") }));
 }
 
 export function headerValue(headers: NameValue[], name: string): string | undefined {
