@@ -490,3 +490,49 @@ describe("a request recorded under the address it redirected to", () => {
     }
   });
 });
+
+describe("report with a match", () => {
+  const site = "https://portal.clinic.example";
+  const analysis = analyze(bookingCapture(), [MARKER]);
+  const explanation = {
+    candidates: [
+      { endpointId: "e1", confidence: "medium" as const, reasoning: "Sends the booking." },
+      { endpointId: "e2", confidence: "high" as const, reasoning: "Looks the patient up first." },
+    ],
+    endpoints: [{ endpointId: "e1", name: "Book appointment", purpose: "Creates the appointment." }],
+    integrationNotes: ["The booking needs the CSRF token."],
+  };
+
+  it("names the likely calls, any doubt, the endpoint descriptions and the notes", () => {
+    const report = toMarkdown(analysis, "book an appointment", explanation);
+    expect(report).toContain("## Most likely calls\n\n- `POST /api/appointments` (medium confidence): Sends the booking.\n- `GET /api/patients`: Looks the patient up first.\n");
+    expect(report).toContain("## Integration notes\n\n- The booking needs the CSRF token.\n");
+    expect(report).toContain("### `POST /api/appointments`\n\n**Book appointment.** Creates the appointment.\n");
+    expect(toMarkdown(analysis, "wf", { ...explanation, candidates: explanation.candidates.slice(0, 1) })).toContain("## Most likely call\n");
+  });
+
+  it("keeps the model's text from forming a heading, a link, an image, HTML or a code span", () => {
+    const hostile = "Fine.\n\n# Heading [link](https://evil.example) ![pixel](https://evil.example/p.png) <img src=x> `code`";
+    const report = toMarkdown(analysis, "wf", {
+      candidates: [{ endpointId: "e1", confidence: "high", reasoning: hostile }],
+      endpoints: [{ endpointId: "e1", name: hostile, purpose: hostile }],
+      integrationNotes: [hostile],
+    });
+    const escaped = "Fine. # Heading \\[link\\](https://evil.example) !\\[pixel\\](https://evil.example/p.png) \\<img src=x\\> \\`code\\`";
+    expect(report).toContain(`- \`POST /api/appointments\`: ${escaped}\n`);
+    expect(report).toContain(`**${escaped}.** ${escaped}\n`);
+    expect(report).toContain(`## Integration notes\n\n- ${escaped}\n`);
+    expect(report).not.toMatch(/^# Heading/m);
+  });
+
+  it("says so when nothing matched, and when only the first 40 endpoints were considered", () => {
+    const nothing = toMarkdown(analysis, "wf", { candidates: [], endpoints: [], integrationNotes: ["Nothing in the capture uploads a file."] });
+    expect(nothing).toContain("## No matching call found\n\n## Integration notes\n\n- Nothing in the capture uploads a file.\n");
+    expect(nothing).not.toContain("Chosen from the first");
+
+    const letters = "abcdefghijklmnopqrstuvwxyz";
+    const many = analyze(har(...Array.from({ length: 45 }, (_, i) => entry(`${site}/api/${letters[i % 26]}${letters[Math.floor(i / 26)]}`))));
+    expect(toCatalog(many)).toHaveLength(40);
+    expect(toMarkdown(many, "wf", explanation)).toContain("Chosen from the first 40 of 45 endpoints in the list.");
+  });
+});

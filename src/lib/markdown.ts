@@ -1,5 +1,5 @@
 import { Analysis, Endpoint } from "./analyze";
-import { Explanation } from "./catalog";
+import { Explanation, MAX_CATALOG_ENDPOINTS } from "./catalog";
 import { formatShape } from "./shape";
 import { toCurl } from "./snippet";
 
@@ -11,17 +11,21 @@ export function toMarkdown(analysis: Analysis, workflow: string, explanation?: E
   const described = new Map(explanation?.endpoints.map((e) => [e.endpointId, e]));
   const lines = [`# API trace: ${workflow || "unnamed workflow"}`, "", `Portal host: \`${analysis.siteHost}\``, ""];
 
-  if (explanation && explanation.candidates.length > 0) {
-    lines.push(explanation.candidates.length === 1 ? "## Most likely call" : "## Most likely calls", "");
-    for (const candidate of explanation.candidates) {
+  if (explanation) {
+    const { candidates, integrationNotes } = explanation;
+    lines.push(candidates.length === 0 ? "## No matching call found" : candidates.length === 1 ? "## Most likely call" : "## Most likely calls", "");
+    for (const candidate of candidates) {
       const endpoint = analysis.endpoints.find((e) => e.id === candidate.endpointId);
       if (!endpoint) continue;
       const doubt = candidate.confidence === "high" ? "" : ` (${candidate.confidence} confidence)`;
-      lines.push(`- ${code(title(endpoint))}${doubt}: ${candidate.reasoning}`);
+      lines.push(`- ${code(title(endpoint))}${doubt}: ${plain(candidate.reasoning)}`);
     }
-    lines.push("");
-    if (explanation.integrationNotes.length > 0) {
-      lines.push("## Integration notes", "", ...explanation.integrationNotes.map((note) => `- ${note}`), "");
+    if (candidates.length > 0) lines.push("");
+    if (analysis.endpoints.length > MAX_CATALOG_ENDPOINTS) {
+      lines.push(`Chosen from the first ${MAX_CATALOG_ENDPOINTS} of ${analysis.endpoints.length} endpoints in the list.`, "");
+    }
+    if (integrationNotes.length > 0) {
+      lines.push("## Integration notes", "", ...integrationNotes.map((note) => `- ${plain(note)}`), "");
     }
   }
 
@@ -29,7 +33,7 @@ export function toMarkdown(analysis: Analysis, workflow: string, explanation?: E
   for (const endpoint of analysis.endpoints) {
     const description = described.get(endpoint.id);
     lines.push(`### ${code(title(endpoint))}`, "");
-    if (description) lines.push(`**${description.name}.** ${description.purpose}`, "");
+    if (description) lines.push(`**${plain(description.name)}.** ${plain(description.purpose)}`, "");
     lines.push(`${endpoint.callCount === 1 ? "1 call" : `${endpoint.callCount} calls`}, status ${endpoint.statuses.join(", ")}.`, "");
     if (endpoint.redirected) {
       const { postedFrom } = endpoint.redirected;
@@ -68,6 +72,12 @@ export function title(endpoint: Endpoint): string {
 // Paths and field names come from the capture. In a code span they cannot turn into links or headings.
 function code(text: string): string {
   return `\`${text.replaceAll("`", "")}\``;
+}
+
+// Text written by the model. A capture can try to steer it through a path or a field name, so
+// its text is kept to one line and cannot form a link, an image, HTML or a code span.
+function plain(text: string): string {
+  return text.replace(/\s+/g, " ").trim().replace(/[\\`[\]<>]/g, "\\$&");
 }
 
 function fence(code: string, language: string): string {
