@@ -1,0 +1,155 @@
+// A Shape describes the structure of captured data without any of its values:
+// field names, types and string formats. It is what the tool shows, exports
+// and sends to the LLM in place of the data itself.
+
+export type Shape =
+  | { kind: "null" }
+  | { kind: "boolean"; nullable?: boolean }
+  | { kind: "number"; nullable?: boolean }
+  | { kind: "string"; format?: string; nullable?: boolean }
+  | { kind: "array"; items?: Shape; nullable?: boolean }
+  | { kind: "object"; fields: Record<string, Field>; nullable?: boolean }
+  | { kind: "mixed" };
+
+export interface Field {
+  shape: Shape;
+  /** True when some samples had the field and others did not. */
+  optional?: boolean;
+}
+
+const MAX_DEPTH = 6;
+const MAX_FIELDS = 60;
+const MAX_ARRAY_SAMPLES = 20;
+
+export function inferShape(value: unknown, depth = 0): Shape {
+  if (value === null || value === undefined) return { kind: "null" };
+  if (typeof value === "boolean") return { kind: "boolean" };
+  if (typeof value === "number") return { kind: "number" };
+  if (typeof value === "string") return stringShape(value);
+  if (depth >= MAX_DEPTH) return { kind: "mixed" };
+
+  if (Array.isArray(value)) {
+    const items = value
+      .slice(0, MAX_ARRAY_SAMPLES)
+      .map((item) => inferShape(item, depth + 1))
+      .reduce<Shape | undefined>((merged, item) => (merged ? mergeShapes(merged, item) : item), undefined);
+    return { kind: "array", items };
+  }
+
+  const fields: Record<string, Field> = {};
+  for (const [name, fieldValue] of Object.entries(value).slice(0, MAX_FIELDS)) {
+    fields[name] = { shape: inferShape(fieldValue, depth + 1) };
+  }
+  return { kind: "object", fields };
+}
+
+export function stringShape(value: string): Shape {
+  const format = detectFormat(value);
+  return format ? { kind: "string", format } : { kind: "string" };
+}
+
+/** Shape of a flat list of fields, such as a query string or a form body. */
+export function fieldsShape(fields: { name: string; value: string }[]): Shape {
+  const shape: Shape = { kind: "object", fields: {} };
+  for (const { name, value } of fields.slice(0, MAX_FIELDS)) {
+    const existing = shape.fields[name];
+    shape.fields[name] = {
+      shape: existing ? mergeShapes(existing.shape, stringShape(value)) : stringShape(value),
+    };
+  }
+  return shape;
+}
+
+const FORMATS: [string, RegExp][] = [
+  ["uuid", /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i],
+  ["date-time", /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/],
+  ["date YYYY-MM-DD", /^\d{4}-\d{2}-\d{2}$/],
+  ["date MM/DD/YYYY", /^\d{1,2}\/\d{1,2}\/\d{4}$/],
+  ["time", /^\d{1,2}:\d{2}(:\d{2})?( ?[AP]M)?$/i],
+  ["email", /^[^@\s]+@[^@\s]+\.[^@\s]+$/],
+  ["url", /^https?:\/\/\S+$/i],
+  ["numeric", /^-?\d+(\.\d+)?$/],
+];
+
+export function detectFormat(value: string): string | undefined {
+  return FORMATS.find(([, pattern]) => pattern.test(value))?.[0];
+}
+
+export function mergeShapes(a: Shape, b: Shape): Shape {
+  if (a.kind === "mixed" || b.kind === "mixed") return { kind: "mixed" };
+  if (a.kind === "null") return b.kind === "null" ? b : { ...b, nullable: true };
+  if (b.kind === "null") return { ...a, nullable: true };
+  if (a.kind !== b.kind) return { kind: "mixed" };
+
+  const nullable = a.nullable || b.nullable ? { nullable: true } : {};
+  if (a.kind === "string" && b.kind === "string") {
+    return { kind: "string", ...(a.format === b.format && a.format ? { format: a.format } : {}), ...nullable };
+  }
+  if (a.kind === "array" && b.kind === "array") {
+    const items = a.items && b.items ? mergeShapes(a.items, b.items) : (a.items ?? b.items);
+    return { kind: "array", items, ...nullable };
+  }
+  if (a.kind === "object" && b.kind === "object") {
+    const fields: Record<string, Field> = {};
+    for (const name of new Set([...Object.keys(a.fields), ...Object.keys(b.fields)])) {
+      const left = a.fields[name];
+      const right = b.fields[name];
+      fields[name] =
+        left && right
+          ? { shape: mergeShapes(left.shape, right.shape), ...(left.optional || right.optional ? { optional: true } : {}) }
+          : { shape: (left ?? right).shape, optional: true };
+    }
+    return { kind: "object", fields, ...nullable };
+  }
+  return { ...a, ...nullable };
+}
+
+/** Renders a shape as TypeScript-like text, e.g. `{ id: string<uuid>, tags?: string[] }`. */
+export function formatShape(shape: Shape, indent = 0): string {
+  const suffix = "nullable" in shape && shape.nullable ? " | null" : "";
+  switch (shape.kind) {
+    case "null":
+      return "null";
+    case "mixed":
+      return "unknown";
+    case "boolean":
+    case "number":
+      return shape.kind + suffix;
+    case "string":
+      return (shape.format ? `string<${shape.format}>` : "string") + suffix;
+    case "array":
+      return `${shape.items ? formatShape(shape.items, indent) : "unknown"}[]${suffix}`;
+    case "object": {
+      const names = Object.keys(shape.fields);
+      if (names.length === 0) return `{}${suffix}`;
+      const pad = "  ".repeat(indent + 1);
+      const lines = names.map((name) => {
+        const field = shape.fields[name];
+        const key = /^[A-Za-z_$][\w$]*$/.test(name) ? name : JSON.stringify(name);
+        return `${pad}${key}${field.optional ? "?" : ""}: ${formatShape(field.shape, indent + 1)}`;
+      });
+      return `{\n${lines.join(",\n")}\n${"  ".repeat(indent)}}${suffix}`;
+    }
+  }
+}
+
+/** A JSON-ready value with the same structure as the shape, with placeholders for data. */
+export function placeholderFor(shape: Shape): unknown {
+  switch (shape.kind) {
+    case "null":
+    case "mixed":
+      return null;
+    case "boolean":
+      return false;
+    case "number":
+      return 0;
+    case "string":
+      return `<${shape.format ?? "string"}>`;
+    case "array":
+      return shape.items ? [placeholderFor(shape.items)] : [];
+    case "object":
+      return Object.fromEntries(
+        Object.entries(shape.fields).map(([name, field]) => [name, placeholderFor(field.shape)]),
+      );
+  }
+}
