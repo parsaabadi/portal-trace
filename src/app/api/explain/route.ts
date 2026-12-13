@@ -18,7 +18,10 @@ export async function POST(request: Request): Promise<Response> {
     return error(503, "OPENAI_API_KEY is not set on the server.");
   }
 
-  if (Number(request.headers.get("content-length")) > MAX_BODY_BYTES) return error(413, TOO_LARGE);
+  // The declared length is checked before reading, so a body without one is not read at all.
+  const declared = request.headers.get("content-length");
+  if (declared === null) return error(411, "The request needs a Content-Length.");
+  if (Number(declared) > MAX_BODY_BYTES) return error(413, TOO_LARGE);
   const bytes = await request.arrayBuffer();
   if (bytes.byteLength > MAX_BODY_BYTES) return error(413, TOO_LARGE);
 

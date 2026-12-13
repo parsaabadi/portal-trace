@@ -64,7 +64,15 @@ describe("POST /api/explain", () => {
     modelCall.mockReset();
   });
   const post = (body: string, headers: Record<string, string> = { "Content-Type": "application/json" }) =>
-    POST(new Request("http://localhost/api/explain", { method: "POST", body, headers }));
+    POST(
+      new Request("http://localhost/api/explain", {
+        method: "POST",
+        body,
+        headers: { "Content-Length": String(Buffer.byteLength(body)), ...headers },
+      }),
+    );
+  const postChunked = (body: string) =>
+    POST(new Request("http://localhost/api/explain", { method: "POST", body, headers: { "Content-Type": "application/json" } }));
   const empty: Explanation = { candidates: [], endpoints: [], integrationNotes: [] };
 
   it("answers 503 with a readable message when no API key is configured", async () => {
@@ -82,8 +90,9 @@ describe("POST /api/explain", () => {
     expect((await post("x".repeat(300_001))).status).toBe(413);
     // The limit is in bytes: 150,001 two-byte characters are over it.
     expect((await post("é".repeat(150_001))).status).toBe(413);
-    // A declared length over the limit is refused without reading the body.
+    // A declared length over the limit is refused without reading the body, and so is a body that declares none.
     expect((await post("{}", { "Content-Type": "application/json", "Content-Length": "300001" })).status).toBe(413);
+    expect((await postChunked(JSON.stringify(request))).status).toBe(411);
     expect(modelCall).not.toHaveBeenCalled();
   });
 
