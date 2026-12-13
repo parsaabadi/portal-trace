@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST } from "@/app/api/explain/route";
 import { analyze } from "@/lib/analyze";
 import { ExplainRequest, Explanation, toCatalog } from "@/lib/catalog";
@@ -58,6 +58,10 @@ describe("explain", () => {
 });
 
 describe("POST /api/explain", () => {
+  // The route reads its allowed hosts from the environment. The tests must not depend on the developer's.
+  beforeEach(() => {
+    vi.stubEnv("ALLOWED_HOSTS", "");
+  });
   afterEach(() => {
     vi.unstubAllEnvs();
     vi.restoreAllMocks();
@@ -120,6 +124,11 @@ describe("POST /api/explain", () => {
     vi.stubEnv("ALLOWED_HOSTS", "trace.internal.example");
     expect((await from("trace.internal.example:8443")).status).toBe(200);
     expect((await from("127.0.0.1:3000")).status).toBe(403);
+
+    // A trailing comma must not allow a Host header that cannot be parsed, which reads as an empty name.
+    vi.stubEnv("ALLOWED_HOSTS", "trace.internal.example, ");
+    expect((await from("a b")).status).toBe(403);
+    expect((await from("trace.internal.example")).status).toBe(200);
   });
 
   it("accepts the largest request the schema allows", async () => {
@@ -147,11 +156,13 @@ describe("POST /api/explain", () => {
     expect(ok.status).toBe(200);
     expect(await ok.json()).toEqual(empty);
 
+    // The provider's message can quote what was sent. Neither the log nor the response repeats it.
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
-    modelCall.mockRejectedValueOnce(new Error("upstream timeout"));
+    const rejection = Object.assign(new Error(`Invalid input: ${request.workflow} /api/appointments`), { name: "BadRequestError", status: 400, code: "invalid_request" });
+    modelCall.mockRejectedValueOnce(rejection);
     const failed = await post(JSON.stringify(request));
     expect(failed.status).toBe(502);
     expect(await failed.json()).toEqual({ error: "The request to OpenAI failed." });
-    expect(log.mock.calls).toEqual([["explain failed:", "upstream timeout"]]);
+    expect(log.mock.calls).toEqual([["explain failed:", "BadRequestError, status 400, code invalid_request"]]);
   });
 });

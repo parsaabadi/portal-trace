@@ -5,6 +5,8 @@ import { DEFAULT_MODEL, explain } from "@/server/explain";
 // The largest request the schema accepts is about 230 kB: 40 endpoints with three 1,500-character shapes each.
 const MAX_BODY_BYTES = 300_000;
 
+const TOO_LARGE = "The request is too large.";
+
 const LOCAL_HOSTS = "localhost,127.0.0.1,[::1]";
 
 // Stateless: nothing from the request is stored or logged.
@@ -12,7 +14,8 @@ export async function POST(request: Request): Promise<Response> {
   // DNS rebinding: a hostile page can point its own domain at 127.0.0.1 and then post here as
   // same-origin. Its requests still name that domain in Host, so only the names this server
   // is meant to answer to are accepted.
-  const allowedHosts = (process.env.ALLOWED_HOSTS || LOCAL_HOSTS).split(",").map((host) => host.trim().toLowerCase());
+  // An empty entry, as a trailing comma leaves, would match a Host header that cannot be parsed.
+  const allowedHosts = (process.env.ALLOWED_HOSTS || LOCAL_HOSTS).split(",").map((host) => host.trim().toLowerCase()).filter(Boolean);
   if (!allowedHosts.includes(hostname(request))) {
     return error(403, "This server does not answer to that host name. Set ALLOWED_HOSTS to allow it.");
   }
@@ -49,12 +52,19 @@ export async function POST(request: Request): Promise<Response> {
     const explanation = await explain(client, parsed.data, process.env.OPENAI_MODEL || DEFAULT_MODEL);
     return Response.json(explanation);
   } catch (cause) {
-    console.error("explain failed:", cause instanceof Error ? cause.message : cause);
+    console.error("explain failed:", failure(cause));
     return error(502, "The request to OpenAI failed.");
   }
 }
 
-const TOO_LARGE = "The request is too large.";
+/** What went wrong, for the server log. The provider's message can quote the request, so it is left out. */
+function failure(cause: unknown): string {
+  const { name, status, code } = (cause ?? {}) as { name?: unknown; status?: unknown; code?: unknown };
+  const parts = [typeof name === "string" ? name : "Error"];
+  if (typeof status === "number") parts.push(`status ${status}`);
+  if (typeof code === "string") parts.push(`code ${code}`);
+  return parts.join(", ");
+}
 
 /** The host name the client addressed, without the port. */
 function hostname(request: Request): string {
