@@ -5,7 +5,7 @@ import { Har, NameValue, headerValue } from "./har";
 import { HealthNote, checkHealth, isWrite } from "./health";
 import { MASK, isSensitiveName, maskFields, maskJson, maskUrl, maskValue } from "./mask";
 import { Prerequisite, tracePrerequisites } from "./provenance";
-import { Shape, fieldsShape, inferShape, mergeShapes, placeholderFor } from "./shape";
+import { DATA_KEY, Shape, fieldsShape, inferShape, mergeShapes, placeholderFor } from "./shape";
 import { SnippetRequest, isBrowserHeader } from "./snippet";
 
 export interface Endpoint {
@@ -43,6 +43,7 @@ const MIN_MARKER_LENGTH = 3;
 const SESSION_COOKIE = "<SESSION_COOKIE>";
 // Header values that describe the API rather than the user, kept as-is in templates.
 const DESCRIPTIVE_HEADERS = new Set(["content-type", "accept", "x-requested-with"]);
+const MEDIA_TYPE_LIST = /^[\w/+.;=\-, *]{1,100}$/;
 
 export function analyze(har: Har, markerInput: string[] = []): Analysis {
   const trimmed = [...new Set(markerInput.map((m) => m.trim()).filter(Boolean))];
@@ -94,7 +95,8 @@ function describeEndpoint(
   textResponses: Parameters<typeof tracePrerequisites>[1],
 ): Endpoint {
   const { calls } = group;
-  const latest = calls[calls.length - 1];
+  // Describe the endpoint by its most recent call that sent a body, if any did.
+  const latest = calls.findLast((call) => call.body.kind !== "none") ?? calls[calls.length - 1];
   const auth = detectAuth(latest, sanitized);
 
   const query = mergeAll(calls.filter((c) => c.url.search).map((c) => fieldsShape(nameValues(c.url.searchParams))));
@@ -110,7 +112,7 @@ function describeEndpoint(
     discriminator: group.discriminator,
     kind: group.kind,
     callCount: calls.length,
-    statuses: [...new Set(calls.map((c) => c.entry.response.status))].sort(),
+    statuses: [...new Set(calls.map((c) => c.entry.response.status))].sort((a, b) => a - b),
     query,
     requestBody: latest.body.kind === "none" ? undefined : { contentType: mediaType(requestContentType), shape: bodyShape },
     response: { contentType: mediaType(latest.entry.response.content?.mimeType), shape: responseShape },
@@ -171,6 +173,8 @@ function exampleBody(call: ApiCall): SnippetRequest["body"] {
   const body = call.body;
   if (body.kind === "json") return { kind: "json", value: maskJson(body.value) };
   if (body.kind === "form") return { kind: "form", fields: maskFields(body.fields), multipart: isMultipart(call) };
+  // Unparsed text (XML, SOAP) cannot be masked field by field, so it is not displayed.
+  if (body.kind === "text") return { kind: "text", text: `<${body.text.length} characters of ${mediaType(call.entry.request.postData?.mimeType)}, not shown>` };
   return body;
 }
 
@@ -189,7 +193,7 @@ function templateRequest(
     .filter((h) => !isBrowserHeader(h))
     .map((h) => ({
       name: h.name,
-      value: credentialPlaceholder(h.name) ?? (DESCRIPTIVE_HEADERS.has(h.name.toLowerCase()) ? h.value : "<value>"),
+      value: credentialPlaceholder(h.name) ?? (isDescriptive(h) ? h.value : "<value>"),
     }));
 
   let body: SnippetRequest["body"] = { kind: "none" };
@@ -203,6 +207,8 @@ function templateRequest(
   } else if (latest.body.kind === "text") {
     body = { kind: "text", text: "<body>" };
   }
+  // Field names that looked like data were replaced by {key}; they are not real fields to send.
+  if (body.kind === "form") body.fields = body.fields.filter((f) => f.name !== DATA_KEY);
 
   return {
     method: endpoint.method,
@@ -218,6 +224,10 @@ function placeholderFields(shape: Shape | undefined): NameValue[] {
     name,
     value: isSensitiveName(name) ? MASK : String(placeholderFor(field.shape)),
   }));
+}
+
+function isDescriptive(header: NameValue): boolean {
+  return DESCRIPTIVE_HEADERS.has(header.name.toLowerCase()) && MEDIA_TYPE_LIST.test(header.value);
 }
 
 function credentialPlaceholder(headerName: string): string | undefined {

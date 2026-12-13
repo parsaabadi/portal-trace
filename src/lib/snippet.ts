@@ -29,7 +29,8 @@ export function toCurl(request: SnippetRequest): string {
   if (body.kind === "json") parts.push(`--data-raw ${shellQuote(JSON.stringify(body.value))}`);
   if (body.kind === "text") parts.push(`--data-raw ${shellQuote(body.text)}`);
   if (body.kind === "form") {
-    const flag = body.multipart ? "-F" : "--data-urlencode";
+    // --form-string, not -F: with -F a value starting with "@" makes curl upload a local file.
+    const flag = body.multipart ? "--form-string" : "--data-urlencode";
     for (const field of body.fields) parts.push(`${flag} ${shellQuote(`${field.name}=${field.value}`)}`);
   }
   return parts.join(" \\\n  ");

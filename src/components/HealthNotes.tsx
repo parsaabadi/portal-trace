@@ -11,8 +11,8 @@ export function HealthNotes({ notes }: { notes: HealthNote[] }) {
   return (
     <section aria-label="Capture health">
       <ul className="flex flex-col gap-1.5">
-        {notes.map((note) => (
-          <li key={note.message} className={`rounded-md border px-3 py-2 text-sm ${STYLE[note.level].box}`}>
+        {notes.map((note, index) => (
+          <li key={index} className={`rounded-md border px-3 py-2 text-sm ${STYLE[note.level].box}`}>
             <span className="mr-2 text-xs font-semibold uppercase tracking-wide">{STYLE[note.level].label}</span>
             {note.message}
           </li>

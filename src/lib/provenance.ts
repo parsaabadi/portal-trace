@@ -1,5 +1,5 @@
 import { ApiCall, Selection } from "./filter";
-import { isSensitiveName, MASK } from "./mask";
+import { MASK, isSecret, isSensitiveName } from "./mask";
 import { detectFormat } from "./shape";
 import { templatePath } from "./endpoints";
 
@@ -30,7 +30,8 @@ export function tracePrerequisites(
   const prerequisites: Prerequisite[] = [];
   const seen = new Set<string>();
 
-  for (const { usedIn, name, value } of requestValues(call).slice(0, MAX_VALUES)) {
+  for (const { usedIn, name, value, secret } of requestValues(call)) {
+    if (seen.size >= MAX_VALUES) break;
     if (seen.has(value) || !isTraceable(value, markers)) continue;
     seen.add(value);
 
@@ -41,7 +42,7 @@ export function tracePrerequisites(
 
     prerequisites.push({
       usedIn,
-      preview: isSensitiveName(name) ? MASK : value.length > 16 ? `${value.slice(0, 16)}…` : value,
+      preview: secret ? MASK : value.length > 16 ? `${value.slice(0, 16)}…` : value,
       source: source && { method: source.method, path: templatePath(source.url.pathname, markers) },
     });
   }
@@ -66,32 +67,40 @@ function containsToken(text: string, value: string): boolean {
   return false;
 }
 
-function requestValues(call: ApiCall): { usedIn: string; name: string; value: string }[] {
-  const values: { usedIn: string; name: string; value: string }[] = [];
+interface RequestValue {
+  usedIn: string;
+  name: string;
+  value: string;
+  /** Never shown, not even shortened. */
+  secret: boolean;
+}
+
+function requestValues(call: ApiCall): RequestValue[] {
+  const values: RequestValue[] = [];
+  const add = (usedIn: string, name: string, raw: string) =>
+    // Trace the token itself, without its "Bearer " prefix, so it matches the response that issued it.
+    values.push({ usedIn, name, value: raw.replace(/^Bearer\s+/i, ""), secret: isSecret(name, raw) });
 
   for (const segment of call.url.pathname.split("/")) {
-    if (segment && templatePath(segment) === "{id}") values.push({ usedIn: "path", name: "", value: segment });
+    if (segment && templatePath(segment) === "{id}") add("path", "", segment);
   }
-  for (const [name, value] of call.url.searchParams) values.push({ usedIn: `query ${name}`, name, value });
+  for (const [name, value] of call.url.searchParams) add(`query ${name}`, name, value);
   for (const header of call.entry.request.headers) {
-    if (!NOISE_HEADERS.test(header.name)) {
-      values.push({ usedIn: `header ${header.name}`, name: header.name, value: header.value.replace(/^Bearer\s+/i, "") });
-    }
+    if (!NOISE_HEADERS.test(header.name)) add(`header ${header.name}`, header.name, header.value);
   }
   if (call.body.kind === "form") {
-    for (const { name, value } of call.body.fields) values.push({ usedIn: `body ${name}`, name, value });
+    for (const { name, value } of call.body.fields) add(`body ${name}`, name, value);
   }
-  if (call.body.kind === "json") collectJsonLeaves(call.body.value, "", values);
+  if (call.body.kind === "json") collectJsonLeaves(call.body.value, "", add);
   return values;
 }
 
-function collectJsonLeaves(value: unknown, path: string, out: { usedIn: string; name: string; value: string }[]): void {
+function collectJsonLeaves(value: unknown, path: string, add: (usedIn: string, name: string, raw: string) => void): void {
   if (typeof value === "string" || typeof value === "number") {
-    const name = path.split(".").pop() ?? "";
-    out.push({ usedIn: `body ${path}`, name, value: String(value) });
+    add(`body ${path}`, path.split(".").pop() ?? "", String(value));
   } else if (Array.isArray(value)) {
-    value.forEach((item) => collectJsonLeaves(item, path, out));
+    value.forEach((item) => collectJsonLeaves(item, path, add));
   } else if (value !== null && typeof value === "object") {
-    for (const [key, child] of Object.entries(value)) collectJsonLeaves(child, path ? `${path}.${key}` : key, out);
+    for (const [key, child] of Object.entries(value)) collectJsonLeaves(child, path ? `${path}.${key}` : key, add);
   }
 }

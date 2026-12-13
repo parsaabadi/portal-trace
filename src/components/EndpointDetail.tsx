@@ -46,8 +46,8 @@ export function EndpointDetail({ endpoint, described }: Props) {
       {endpoint.auth.length > 0 && (
         <Section title="Authentication">
           <ul className="list-disc space-y-0.5 pl-5 text-sm text-slate-700">
-            {endpoint.auth.map((signal) => (
-              <li key={signal.detail}>{signal.detail}</li>
+            {endpoint.auth.map((signal, index) => (
+              <li key={index}>{signal.detail}</li>
             ))}
           </ul>
         </Section>
@@ -57,8 +57,8 @@ export function EndpointDetail({ endpoint, described }: Props) {
         <Section title="Values issued by earlier calls" hint="Fetch these first: the request reuses a value the server returned earlier.">
           <table className="w-full text-left text-sm">
             <tbody>
-              {endpoint.prerequisites.map((p) => (
-                <tr key={p.usedIn + p.preview} className="border-t border-slate-100 align-top first:border-t-0">
+              {endpoint.prerequisites.map((p, index) => (
+                <tr key={index} className="border-t border-slate-100 align-top first:border-t-0">
                   <td className="py-1 pr-3 font-mono text-xs text-slate-900">{p.usedIn}</td>
                   <td className="py-1 pr-3 font-mono text-xs text-slate-500">{p.preview}</td>
                   <td className="py-1 text-xs text-slate-700">
@@ -97,8 +97,8 @@ export function EndpointDetail({ endpoint, described }: Props) {
 
       <Section title="Request code">
         <div className="mb-2 flex flex-wrap items-center gap-3">
-          <Toggle value={language} options={["fetch", "curl"]} onChange={setLanguage} />
-          <Toggle value={values} options={["example", "template"]} onChange={setValues} />
+          <Toggle label="Language" value={language} options={["fetch", "curl"]} onChange={setLanguage} />
+          <Toggle label="Values" value={values} options={["example", "template"]} onChange={setValues} />
           <CopyButton text={() => snippet} />
         </div>
         <Code text={snippet} />
@@ -130,9 +130,10 @@ function Muted({ children }: { children: React.ReactNode }) {
   return <p className="text-sm text-slate-500">{children}</p>;
 }
 
-function Toggle<T extends string>({ value, options, onChange }: { value: T; options: T[]; onChange: (value: T) => void }) {
+function Toggle<T extends string>(props: { label: string; value: T; options: T[]; onChange: (value: T) => void }) {
+  const { label, value, options, onChange } = props;
   return (
-    <div className="inline-flex rounded-md border border-slate-300 bg-white p-0.5 text-xs">
+    <div role="group" aria-label={label} className="inline-flex rounded-md border border-slate-300 bg-white p-0.5 text-xs">
       {options.map((option) => (
         <button
           key={option}

@@ -86,17 +86,25 @@ evals/                         labeled cases and the accuracy script
 
 `npm run eval` checks whether the correct endpoint is ranked first on labeled captures, for the built-in ranking and for the LLM working from structure alone.
 
-<!-- eval-results -->
-Results are added here once the eval has been run with an API key.
-<!-- /eval-results -->
+Top-1 accuracy on the four cases in `evals/cases.json` (two synthetic portals, one real OpenMRS capture), model `gpt-6.2-sol`:
+
+| Ranking | Correct |
+|---|---|
+| Built-in, no markers | 3 / 4 |
+| Built-in, with markers | 3 / 4 |
+| LLM, structure only, no markers | 4 / 4 |
+
+The case the built-in ranking misses is "search for a patient" in a capture that also books an appointment: the marker appears in both requests and the write wins. The LLM resolves it from the workflow text. Four cases show the mechanism works; they are far too few to be a benchmark. Adding a case is one entry in `cases.json`.
 
 ## Privacy and security
 
 - The HAR is held in browser memory only. The server route stores and logs nothing from requests.
 - Credential masking is by header or field name (`authorization`, `cookie`, `password`, `token`, `csrf`, …) and by token pattern (`Bearer …`, JWTs). It is best-effort: a secret under an unremarkable name in an unremarkable format is not caught. For that reason the on-screen *example* is labeled as sensitive, and everything that leaves the tab is built from shapes rather than from masked values.
-- A HAR is untrusted input. It gets a structural check, malformed entries are skipped, and its content is only ever rendered as text.
+- A HAR is untrusted input. Parsing rebuilds every entry from the fields we read with the types we expect, and drops unusable ones. Its content is only ever rendered as text. Generated `curl` commands quote every argument and use `--form-string`, so a hostile capture cannot make a copied command run something else or upload a local file.
+- Request bodies that cannot be parsed into fields (XML, SOAP) are not displayed, because they cannot be masked reliably.
 - Paths and field names from the HAR reach the LLM prompt, so prompt injection is possible in principle. The model has no tools, its output is schema-constrained, unknown endpoint ids are dropped, and its text is displayed as text.
-- Known gaps: a path segment or a JSON key that itself contains patient data (`/patients/jane-doe`, a map keyed by name) would be sent as structure. Numeric, UUID and hex segments are templated, and segments containing a marker are replaced.
+- Paths and field names can themselves hold data. Path segments that are numeric, UUIDs, hex, e-mail addresses, percent-encoded, or contain three or more digits are replaced, as are segments containing a marker; field names that do not look like identifiers become `{key}`. Known gap: a purely alphabetic value such as `/patients/jane-doe` still passes as structure.
+- `/api/explain` has no authentication or rate limit. That is fine on localhost; a shared deployment must put it behind the team's SSO first, or anyone who can reach it can spend the API key.
 - Using this with real patient data in production would need a BAA and zero-retention terms with the model provider, or a self-hosted model.
 
 ## Limits

@@ -1,47 +1,53 @@
 // Best-effort masking of credentials before anything is displayed. It works on
 // names and well-known token patterns only; a secret stored under an innocent
-// name, in an unusual format, is not caught.
+// name, in an unusual format, is not caught. It errs towards masking too much:
+// a field called "passenger" is masked, which costs a little clarity on screen.
 
 export const MASK = "<REDACTED>";
 
 const SENSITIVE_NAME =
-  /authorization|cookie|pass|pwd|token|csrf|xsrf|secret|api[-_]?key|session[-_]?id|jwt|signature|credential|bearer/i;
+  /authoriz|x-auth|^auth$|cookie|pass|pwd|token|csrf|xsrf|secret|key$|sessid|session[-_]?id|sid$|jwt|otp|saml|signature|credential|bearer/i;
 
-const SECRET_VALUE = /^(Bearer|Basic|Negotiate)\s+\S+|^eyJ[\w-]+\.[\w-]+\.[\w-]*$/i;
+const JWT = /^eyJ[\w-]+\.[\w-]+\.[\w-]*$/;
+const SECRET_VALUE = /^(Bearer|Basic|Negotiate)\s+\S+/i;
 
 export function isSensitiveName(name: string): boolean {
   return SENSITIVE_NAME.test(name);
 }
 
+export function isSecret(name: string, value: string): boolean {
+  return isSensitiveName(name) || SECRET_VALUE.test(value) || JWT.test(value);
+}
+
 export function maskValue(name: string, value: string): string {
-  return isSensitiveName(name) || SECRET_VALUE.test(value) ? MASK : value;
+  return isSecret(name, value) ? MASK : value;
 }
 
 export function maskFields<T extends { name: string; value: string }>(fields: T[]): T[] {
   return fields.map((field) => ({ ...field, value: maskValue(field.name, field.value) }));
 }
 
-/** Masks secrets anywhere inside a JSON value, by key name or by value pattern. */
-export function maskJson(value: unknown, name = ""): unknown {
-  if (typeof value === "string") return maskValue(name, value);
-  if (Array.isArray(value)) return value.map((item) => maskJson(item, name));
+/** Masks secrets inside a JSON value: everything beneath a sensitive key, and any token-like string. */
+export function maskJson(value: unknown, name = "", beneathSensitiveKey = false): unknown {
+  const sensitive = beneathSensitiveKey || isSensitiveName(name);
+  if (Array.isArray(value)) return value.map((item) => maskJson(item, name, sensitive));
   if (value !== null && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value).map(([key, child]) =>
-        isSensitiveName(key) && child !== null && typeof child !== "object"
-          ? [key, MASK]
-          : [key, maskJson(child, key)],
-      ),
-    );
+    return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, maskJson(child, key, sensitive)]));
   }
-  return value;
+  if (value === null) return null;
+  if (sensitive) return MASK;
+  return typeof value === "string" ? maskValue(name, value) : value;
 }
 
 export function maskUrl(url: URL): string {
   const masked = new URL(url);
   for (const [name, value] of [...masked.searchParams]) {
-    if (maskValue(name, value) === MASK) masked.searchParams.set(name, MASK);
+    if (isSecret(name, value)) masked.searchParams.set(name, MASK);
   }
+  masked.pathname = masked.pathname
+    .split("/")
+    .map((segment) => (JWT.test(segment) ? MASK : segment))
+    .join("/");
   masked.username = "";
   masked.password = "";
   return masked.toString().replaceAll(encodeURIComponent(MASK), MASK);

@@ -1,4 +1,4 @@
-import { Har, HarEntry, RequestBody, parseRequestBody, responseText } from "./har";
+import { Har, HarEntry, RequestBody, headerValue, parseRequestBody, responseText } from "./har";
 
 // "api":  XHR/fetch call made by the page's JavaScript.
 // "form": a page submitted with a non-GET method (classic form post).
@@ -48,7 +48,7 @@ export function selectApiCalls(har: Har): Selection {
     }
   });
 
-  const siteHost = mostCommonHost(candidates);
+  const siteHost = findSiteHost(har, candidates);
   const calls = candidates.filter((call) => isSameSite(call.url.hostname, siteHost));
   const hiddenThirdPartyHosts = [
     ...new Set(candidates.filter((c) => !calls.includes(c)).map((c) => c.url.hostname)),
@@ -90,10 +90,23 @@ function documentKind(method: string, url: URL): CallKind | undefined {
   return url.search ? "page" : undefined;
 }
 
-function mostCommonHost(calls: ApiCall[]): string {
+// Every request a page makes, including those to third parties, names the page
+// in its Referer or Origin header. So the most common host there is the portal,
+// even when analytics calls outnumber the portal's own. Captures without those
+// headers fall back to the host that received the most calls.
+function findSiteHost(har: Har, calls: ApiCall[]): string {
+  const pageHosts = har.log.entries.flatMap((entry) => {
+    const page = headerValue(entry.request.headers, "referer") ?? headerValue(entry.request.headers, "origin");
+    const host = page && parseHttpUrl(page)?.hostname;
+    return host ? [host] : [];
+  });
+  return mostCommon(pageHosts) ?? mostCommon(calls.map((call) => call.url.hostname)) ?? "";
+}
+
+function mostCommon(values: string[]): string | undefined {
   const counts = new Map<string, number>();
-  for (const call of calls) counts.set(call.url.hostname, (counts.get(call.url.hostname) ?? 0) + 1);
-  return [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "";
+  for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1);
+  return [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
 }
 
 // Same host, or same last two labels (app.portal.com and api.portal.com).

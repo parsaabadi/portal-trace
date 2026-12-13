@@ -43,7 +43,7 @@ export function detectAuth(call: ApiCall, sanitized: boolean): AuthSignal[] {
 
   const cookie = headerValue(headers, "cookie");
   if (cookie) {
-    const names = cookie.split(";").map((part) => part.split("=")[0].trim()).filter(Boolean);
+    const names = cookie.split(";").filter((part) => part.includes("=")).map((part) => part.split("=")[0].trim());
     signals.push({ kind: "cookie", detail: `Session cookies: ${names.join(", ")}` });
   }
 
@@ -65,7 +65,8 @@ export function detectAuth(call: ApiCall, sanitized: boolean): AuthSignal[] {
     if (CSRF_NAME.test(field)) signals.push({ kind: "csrf", detail: `CSRF token in ${field}` });
   }
 
-  if (sanitized && !authorization && !cookie) {
+  // A header-token API has its credential in plain sight; nothing was stripped from it.
+  if (sanitized && !signals.some((signal) => signal.kind === "api-key")) {
     signals.push({
       kind: "stripped",
       detail:

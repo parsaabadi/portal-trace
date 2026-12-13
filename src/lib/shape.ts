@@ -20,6 +20,30 @@ export interface Field {
 const MAX_DEPTH = 6;
 const MAX_FIELDS = 60;
 const MAX_ARRAY_SAMPLES = 20;
+const MAX_FORMAT_LENGTH = 100;
+
+/** Shown in place of a field name that looks like data rather than a name. */
+export const DATA_KEY = "{key}";
+
+// A field name is kept only if it looks like one. Maps keyed by data
+// ({"jane@example.com": {...}}, {"10432": {...}}) would otherwise leak their
+// keys as "structure". Up to two digits are allowed, as in "address2".
+function fieldName(name: string): string {
+  const looksLikeName = /^[A-Za-z_$][\w$.\-[\]]{0,63}$/.test(name) && (name.match(/\d/g) ?? []).length <= 2;
+  return looksLikeName ? name : DATA_KEY;
+}
+
+// Field names come from the capture, so they can be "__proto__" or
+// "constructor". A prototype-less object treats those as ordinary keys.
+function emptyFields(): Record<string, Field> {
+  return Object.create(null);
+}
+
+function addField(fields: Record<string, Field>, rawName: string, shape: Shape): void {
+  const name = fieldName(rawName);
+  const existing = fields[name];
+  fields[name] = existing ? { ...existing, shape: mergeShapes(existing.shape, shape) } : { shape };
+}
 
 export function inferShape(value: unknown, depth = 0): Shape {
   if (value === null || value === undefined) return { kind: "null" };
@@ -36,9 +60,9 @@ export function inferShape(value: unknown, depth = 0): Shape {
     return { kind: "array", items };
   }
 
-  const fields: Record<string, Field> = {};
+  const fields = emptyFields();
   for (const [name, fieldValue] of Object.entries(value).slice(0, MAX_FIELDS)) {
-    fields[name] = { shape: inferShape(fieldValue, depth + 1) };
+    addField(fields, name, inferShape(fieldValue, depth + 1));
   }
   return { kind: "object", fields };
 }
@@ -50,13 +74,8 @@ export function stringShape(value: string): Shape {
 
 /** Shape of a flat list of fields, such as a query string or a form body. */
 export function fieldsShape(fields: { name: string; value: string }[]): Shape {
-  const shape: Shape = { kind: "object", fields: {} };
-  for (const { name, value } of fields.slice(0, MAX_FIELDS)) {
-    const existing = shape.fields[name];
-    shape.fields[name] = {
-      shape: existing ? mergeShapes(existing.shape, stringShape(value)) : stringShape(value),
-    };
-  }
+  const shape = { kind: "object" as const, fields: emptyFields() };
+  for (const { name, value } of fields.slice(0, MAX_FIELDS)) addField(shape.fields, name, stringShape(value));
   return shape;
 }
 
@@ -66,12 +85,13 @@ const FORMATS: [string, RegExp][] = [
   ["date YYYY-MM-DD", /^\d{4}-\d{2}-\d{2}$/],
   ["date MM/DD/YYYY", /^\d{1,2}\/\d{1,2}\/\d{4}$/],
   ["time", /^\d{1,2}:\d{2}(:\d{2})?( ?[AP]M)?$/i],
-  ["email", /^[^@\s]+@[^@\s]+\.[^@\s]+$/],
+  ["email", /^[^@\s]+@[^@\s.]+(\.[^@\s.]+)+$/],
   ["url", /^https?:\/\/\S+$/i],
   ["numeric", /^-?\d+(\.\d+)?$/],
 ];
 
 export function detectFormat(value: string): string | undefined {
+  if (value.length > MAX_FORMAT_LENGTH) return undefined;
   return FORMATS.find(([, pattern]) => pattern.test(value))?.[0];
 }
 
@@ -90,7 +110,7 @@ export function mergeShapes(a: Shape, b: Shape): Shape {
     return { kind: "array", items, ...nullable };
   }
   if (a.kind === "object" && b.kind === "object") {
-    const fields: Record<string, Field> = {};
+    const fields = emptyFields();
     for (const name of new Set([...Object.keys(a.fields), ...Object.keys(b.fields)])) {
       const left = a.fields[name];
       const right = b.fields[name];

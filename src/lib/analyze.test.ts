@@ -90,6 +90,59 @@ describe("privacy", () => {
   });
 });
 
+describe("privacy: hostile or unusual captures", () => {
+  const site = "https://portal.clinic.example";
+
+  it("does not display a body it cannot parse, because it cannot mask it", () => {
+    const soap = entry(`${site}/soap`, { method: "POST" });
+    soap.request.postData = { mimeType: "text/xml", text: "<login><password>hunter2</password></login>" };
+    const [endpoint] = analyze(har(soap)).endpoints;
+    expect(toCurl(endpoint.example)).not.toContain("hunter2");
+    expect(toCurl(endpoint.example)).toContain("characters of text/xml, not shown");
+  });
+
+  it("never previews a token-like value, whatever its header is called", () => {
+    const capture = har(
+      entry(`${site}/api/start`, { response: { ticket: "s3cr3t-ticket-value-123456" } }),
+      entry(`${site}/api/next`, { requestHeaders: { "X-Thing": "Bearer s3cr3t-ticket-value-123456" } }),
+    );
+    const next = analyze(capture).endpoints.find((e) => e.path === "/api/next");
+    expect(next?.prerequisites).toEqual([{ usedIn: "header X-Thing", preview: "<REDACTED>", source: { method: "GET", path: "/api/start" } }]);
+  });
+
+  it("keeps data out of the catalog when it hides in paths, operation fields and field names", () => {
+    const capture = har(
+      entry(`${site}/api/patients/by-ssn/123-45-6789/notes?action=123-45-6789`, {
+        method: "POST",
+        json: { op: "JaneDoe1980-02-03", byEmail: { "jane.doe@example.com": { seen: true } } },
+      }),
+    );
+    const payload = JSON.stringify(toCatalog(analyze(capture)));
+    for (const value of ["123-45-6789", "JaneDoe", "jane.doe"]) expect(payload).not.toContain(value);
+    expect(toMarkdown(analyze(capture), "x")).not.toMatch(/123-45-6789|JaneDoe|jane\.doe/);
+  });
+
+  it("does not invent a session cookie for an API that authenticates with a header", () => {
+    const [endpoint] = analyze(har(entry(`${site}/api/items`, { requestHeaders: { "X-Api-Key": "k-123456789" } }))).endpoints;
+    expect(endpoint.auth.map((a) => a.kind)).toEqual(["api-key"]);
+    expect(toCurl(endpoint.example)).not.toContain("Cookie");
+  });
+});
+
+describe("analyze: endpoint details", () => {
+  it("describes the body from a call that had one, and sorts statuses numerically", () => {
+    const url = "https://portal.clinic.example/api/items";
+    const capture = har(
+      entry(url, { method: "POST", json: { name: "a" }, status: 201 }),
+      entry(url, { method: "POST", status: 1000 }),
+      entry(url, { method: "POST", status: 400 }),
+    );
+    const [endpoint] = analyze(capture).endpoints;
+    expect(endpoint.statuses).toEqual([201, 400, 1000]);
+    expect(endpoint.requestBody?.shape).toEqual({ kind: "object", fields: { name: { shape: { kind: "string" } } } });
+  });
+});
+
 describe("analyze: legacy form portal", () => {
   const analysis = analyze(legacyCapture(), [MARKER]);
 

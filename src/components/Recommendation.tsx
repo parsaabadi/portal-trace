@@ -22,11 +22,11 @@ export function Recommendation({ ai, analysis, onSelect }: { ai: AiState; analys
         {candidates.length > 0 ? "Most likely call for this workflow" : "The AI found no call that matches this workflow"}
       </h2>
       <ol className="mt-2 flex flex-col gap-2">
-        {candidates.map((candidate) => {
+        {candidates.map((candidate, index) => {
           const endpoint = analysis.endpoints.find((e) => e.id === candidate.endpointId);
           if (!endpoint) return null;
           return (
-            <li key={candidate.endpointId}>
+            <li key={index}>
               <button type="button" onClick={() => onSelect(endpoint.id)} className="text-left font-mono text-sm font-medium text-indigo-800 hover:underline">
                 {title(endpoint)}
               </button>
@@ -42,8 +42,8 @@ export function Recommendation({ ai, analysis, onSelect }: { ai: AiState; analys
         <>
           <h3 className="mt-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Integration notes</h3>
           <ul className="mt-1 list-disc space-y-0.5 pl-5 text-sm text-slate-700">
-            {integrationNotes.map((note) => (
-              <li key={note}>{note}</li>
+            {integrationNotes.map((note, index) => (
+              <li key={index}>{note}</li>
             ))}
           </ul>
         </>
@@ -55,5 +55,9 @@ export function Recommendation({ ai, analysis, onSelect }: { ai: AiState; analys
 
 function Panel({ children, tone }: { children: React.ReactNode; tone?: "warning" }) {
   const color = tone === "warning" ? "border-amber-200 bg-amber-50 text-amber-900" : "border-slate-200 bg-white text-slate-600";
-  return <section className={`rounded-lg border px-4 py-3 text-sm ${color}`}>{children}</section>;
+  return (
+    <section role="status" className={`rounded-lg border px-4 py-3 text-sm ${color}`}>
+      {children}
+    </section>
+  );
 }

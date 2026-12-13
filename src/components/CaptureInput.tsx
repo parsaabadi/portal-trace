@@ -115,6 +115,7 @@ export function CaptureInput(props: Props) {
           {pasting && (
             <div className="flex flex-col gap-2">
               <textarea
+                aria-label="HAR text"
                 className={`${inputClass} h-24 font-mono text-xs`}
                 placeholder='{"log": {"entries": [ … ]}}'
                 value={pasted}

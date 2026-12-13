@@ -30,17 +30,26 @@ const DISCRIMINATOR_NAMES = new Set([
   "__eventtarget",
 ]);
 
-// Operation names look like identifiers. Anything else under these field names
-// is treated as data and ignored, so a free-text "action" never becomes a label.
-const OPERATION_NAME = /^[\w.\-:/$]{1,80}$/;
+// Operation names look like identifiers: letters, no digits. Anything else
+// under these field names is treated as data and ignored, so an ID or a date
+// in an "action" field never becomes a label that is sent to the LLM.
+const OPERATION_NAME = /^[A-Za-z_$][A-Za-z_.$:-]{0,79}$/;
 
 const ID_SEGMENT = /^(\d+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{16,})$/i;
+
+// Path segments that are data rather than part of the route: an e-mail address,
+// percent-encoded text ("Smith%20John"), or anything with three or more digits
+// (dates, phone numbers, record numbers). "v1", "R4" and "oauth2" stay.
+function isDataSegment(segment: string): boolean {
+  return /[@%]/.test(segment) || (segment.match(/\d/g) ?? []).length >= 3;
+}
 
 export function templatePath(pathname: string, markers: string[] = []): string {
   return pathname
     .split("/")
     .map((segment) => {
       if (ID_SEGMENT.test(segment)) return "{id}";
+      if (isDataSegment(segment)) return "{value}";
       const decoded = safeDecode(segment).toLowerCase();
       return markers.some((m) => decoded.includes(m.toLowerCase())) ? "{value}" : segment;
     })

@@ -3,7 +3,7 @@ import { templatePath } from "./endpoints";
 import { isSameSite, selectApiCalls } from "./filter";
 import { HarParseError, parseHar, parseRequestBody, responseText } from "./har";
 import { MASK, maskJson, maskUrl, maskValue } from "./mask";
-import { formatShape, inferShape, mergeShapes } from "./shape";
+import { fieldsShape, formatShape, inferShape, mergeShapes } from "./shape";
 import { isBrowserHeader, toCurl, toFetch } from "./snippet";
 import { entry, har } from "./testing";
 
@@ -12,6 +12,21 @@ describe("parseHar", () => {
     expect(() => parseHar("<html>")).toThrow(HarParseError);
     expect(() => parseHar('{"log":{}}')).toThrow(/no log.entries/);
     expect(() => parseHar("null")).toThrow(HarParseError);
+  });
+
+  it("coerces wrongly typed fields instead of failing later", () => {
+    const hostile = {
+      request: { method: "POST", url: "https://a.example/x", headers: "nope", postData: { mimeType: 5, text: 123, params: [{ name: 7 }] } },
+      response: { status: 200.7, headers: [{ name: "X-Ok", value: 1 }, { name: "Bad\nName", value: "x" }], content: { mimeType: {}, text: [] } },
+    };
+    const [e] = parseHar(JSON.stringify({ log: { entries: [hostile] } })).log.entries;
+    expect(e.request.postData).toEqual({ mimeType: undefined, text: undefined, params: [] });
+    expect(e.response).toEqual({ status: 200, headers: [{ name: "X-Ok", value: "1" }], content: { mimeType: undefined, text: undefined, encoding: undefined } });
+  });
+
+  it("drops entries whose method could not be a real HTTP method", () => {
+    const bad = { request: { method: "GET; touch /tmp/pwned #", url: "https://a.example/x" }, response: {} };
+    expect(parseHar(JSON.stringify({ log: { entries: [bad] } })).log.entries).toEqual([]);
   });
 
   it("skips malformed entries and tolerates missing header lists", () => {
@@ -37,6 +52,26 @@ describe("parseHar", () => {
     const multipart = entry("https://a.example");
     multipart.request.postData = { mimeType: "multipart/form-data; boundary=x", params: [{ name: "file", value: "(binary)" }] };
     expect(parseRequestBody(multipart)).toEqual({ kind: "form", fields: [{ name: "file", value: "(binary)" }] });
+
+    // Chrome exports multipart bodies as raw text, without params.
+    multipart.request.postData = {
+      mimeType: "multipart/form-data; boundary=----B",
+      text: '------B\r\nContent-Disposition: form-data; name="password"\r\n\r\nhunter2\r\n------B\r\nContent-Disposition: form-data; name="scan"; filename="a.pdf"\r\nContent-Type: application/pdf\r\n\r\n%PDF\r\n------B--\r\n',
+    };
+    expect(parseRequestBody(multipart)).toEqual({
+      kind: "form",
+      fields: [{ name: "password", value: "hunter2" }, { name: "scan", value: "(file)" }],
+    });
+  });
+
+  it("recognises a URL-encoded body sent without a content type, and refuses absurdly deep JSON", () => {
+    const untyped = entry("https://a.example");
+    untyped.request.postData = { text: "username=bob&password=hunter2" };
+    expect(parseRequestBody(untyped)).toEqual({ kind: "form", fields: [{ name: "username", value: "bob" }, { name: "password", value: "hunter2" }] });
+
+    const deep = entry("https://a.example");
+    deep.request.postData = { mimeType: "application/json", text: "[".repeat(3000) + "]".repeat(3000) };
+    expect(parseRequestBody(deep).kind).toBe("text");
   });
 });
 
@@ -59,6 +94,20 @@ describe("selectApiCalls", () => {
     expect(selectApiCalls(har(entry("data:text/plain,hi"), entry("chrome-extension://abc/x.js"))).calls).toEqual([]);
   });
 
+  it("finds the portal by Referer even when third-party calls outnumber its own", () => {
+    const fromPortal = { requestHeaders: { Referer: "https://portal.example/app" } };
+    const { siteHost, calls } = selectApiCalls(
+      har(
+        entry("https://portal.example/api/save", { method: "POST", ...fromPortal }),
+        entry("https://o1.ingest.sentry.io/envelope", { method: "POST", ...fromPortal }),
+        entry("https://o1.ingest.sentry.io/envelope", { method: "POST", ...fromPortal }),
+        entry("https://o1.ingest.sentry.io/envelope", { method: "POST", ...fromPortal }),
+      ),
+    );
+    expect(siteHost).toBe("portal.example");
+    expect(calls).toHaveLength(1);
+  });
+
   it("treats subdomains of one site as the same site, but not other sites or IPs", () => {
     expect(isSameSite("api.portal.com", "app.portal.com")).toBe(true);
     expect(isSameSite("tracker.com", "portal.com")).toBe(false);
@@ -73,6 +122,13 @@ describe("templatePath", () => {
     expect(templatePath("/patient/7b0f3a52-9c1e-4d7a-8f21-3e5a6c9d0b14")).toBe("/patient/{id}");
     expect(templatePath("/files/0123456789abcdef0123")).toBe("/files/{id}");
     expect(templatePath("/api/v2/add_edit_event.php")).toBe("/api/v2/add_edit_event.php");
+    expect(templatePath("/ws/fhir2/R4/Location")).toBe("/ws/fhir2/R4/Location");
+  });
+
+  it("replaces segments that look like data: e-mail, encoded text, anything with three digits", () => {
+    expect(templatePath("/patients/by-ssn/123-45-6789/notes")).toBe("/patients/by-ssn/{value}/notes");
+    expect(templatePath("/patients/jane.doe@example.com")).toBe("/patients/{value}");
+    expect(templatePath("/search/Smith%20John")).toBe("/search/{value}");
   });
 });
 
@@ -86,6 +142,18 @@ describe("shapes", () => {
     expect(formatShape(inferShape(["2026-01-01", "2026-01-02"]))).toBe("string<date YYYY-MM-DD>[]");
     expect(formatShape(inferShape(["2026-01-01", "soon"]))).toBe("string[]");
     expect(formatShape(inferShape([]))).toBe("unknown[]");
+  });
+
+  it("replaces field names that look like data, and survives prototype-like names", () => {
+    const shape = inferShape({ byEmail: { "jane@example.com": { n: 1 }, "bob@example.com": { n: 2 } }, "10432": true, constructor: "x", __proto__: null });
+    expect(formatShape(shape)).toBe("{\n  \"{key}\": boolean,\n  byEmail: {\n    \"{key}\": {\n      n: number\n    }\n  },\n  constructor: string\n}");
+    expect(() => mergeShapes(fieldsShape([{ name: "constructor", value: "1" }]), fieldsShape([{ name: "toString", value: "2" }]))).not.toThrow();
+  });
+
+  it("does not run format detection on long strings", () => {
+    const started = performance.now();
+    inferShape("a@" + ".".repeat(200_000) + " ");
+    expect(performance.now() - started).toBeLessThan(200);
   });
 
   it("stops at a fixed depth instead of recursing without bound", () => {
@@ -110,10 +178,24 @@ describe("masking", () => {
       user: { apiKey: MASK, name: "Ada" },
       tokens: [MASK, MASK],
     });
+    expect(maskJson({ password: { value: "x", hint: null }, credentials: { pin: 1234 } })).toEqual({
+      password: { value: MASK, hint: null },
+      credentials: { pin: MASK },
+    });
+  });
+
+  it("covers common credential names without masking ordinary clinical fields", () => {
+    for (const name of ["Authorization", "X-Auth", "PHPSESSID", "sid", "otp", "SAMLResponse", "access_key", "apiKey"]) {
+      expect(maskValue(name, "v"), name).toBe(MASK);
+    }
+    for (const name of ["author", "assessment", "zipCode", "Disable-WWW-Authenticate", "keyword"]) {
+      expect(maskValue(name, "v"), name).toBe("v");
+    }
   });
 
   it("masks query parameters and URL credentials", () => {
     expect(maskUrl(new URL("https://user:pw@a.example/x?access_token=abc&q=flu"))).toBe(`https://a.example/x?access_token=${MASK}&q=flu`);
+    expect(maskUrl(new URL("https://a.example/verify/eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig/done"))).toBe(`https://a.example/verify/${MASK}/done`);
   });
 });
 
@@ -139,7 +221,7 @@ describe("snippets", () => {
       headers: [{ name: "Content-Type", value: "multipart/form-data; boundary=x" }],
       body: { kind: "form" as const, fields: [{ name: "title", value: 'a "b"' }], multipart: true },
     };
-    expect(toCurl(request)).toBe(`curl -X POST 'https://a.example/upload' \\\n  -F 'title=a "b"'`);
+    expect(toCurl(request)).toBe(`curl -X POST 'https://a.example/upload' \\\n  --form-string 'title=a "b"'`);
     expect(toFetch(request)).toContain('const body = new FormData();\nbody.append("title", "a \\"b\\"");');
     expect(toFetch(request)).not.toContain("boundary");
   });

@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 import { Analysis, analyze } from "@/lib/analyze";
-import { Explanation, toCatalog } from "@/lib/catalog";
+import { Explanation, explanationSchema, toCatalog } from "@/lib/catalog";
 import { Har, HarParseError, parseHar } from "@/lib/har";
 import { toMarkdown } from "@/lib/markdown";
 import { CaptureInput } from "./CaptureInput";
@@ -29,18 +29,28 @@ export function Workbench() {
   const [capture, setCapture] = useState<{ har: Har; name: string } | null>(null);
   const [workflow, setWorkflow] = useState("");
   const [markers, setMarkers] = useState("");
-  const [analysis, setAnalysis] = useState<Analysis | null>(null);
+  // The analysis together with the workflow text it was run for, so the report matches its explanation.
+  const [result, setResult] = useState<{ analysis: Analysis; workflow: string } | null>(null);
   const [selectedId, setSelectedId] = useState("e1");
   const [ai, setAi] = useState<AiState>({ status: "idle" });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const pendingExplain = useRef<AbortController | null>(null);
+  const latestLoad = useRef(0);
 
   function run(har: Har, workflowText: string, markerText: string) {
-    const result = analyze(har, markerText.split(","));
-    setAnalysis(result);
-    setSelectedId("e1");
-    void requestExplanation(result, workflowText.trim());
+    setError(null);
+    try {
+      const analysis = analyze(har, markerText.split(","));
+      setResult({ analysis, workflow: workflowText.trim() });
+      setSelectedId("e1");
+      void requestExplanation(analysis, workflowText.trim());
+    } catch (cause) {
+      // parseHar normalises the input, so this is a bug in the analysis, not a bad file.
+      console.error(cause);
+      setResult(null);
+      setError("This capture could not be analyzed. The error is in the browser console.");
+    }
   }
 
   async function requestExplanation(result: Analysis, workflowText: string) {
@@ -61,19 +71,25 @@ export function Workbench() {
         signal: controller.signal,
       });
       const body = await response.json();
-      setAi(response.ok ? { status: "done", explanation: body } : { status: "unavailable", message: body.error });
+      const explanation = explanationSchema.safeParse(body);
+      if (response.ok && explanation.success) setAi({ status: "done", explanation: explanation.data });
+      else setAi({ status: "unavailable", message: typeof body?.error === "string" ? body.error : AI_FAILED });
     } catch (cause) {
       if (controller.signal.aborted) return;
-      setAi({ status: "unavailable", message: "Could not reach the AI service. Results use the built-in ranking." });
+      setAi({ status: "unavailable", message: AI_FAILED });
       console.error(cause);
     }
   }
 
   async function loadText(readText: () => Promise<string>, name: string, sample?: Sample) {
+    const load = ++latestLoad.current;
     setBusy(true);
     setError(null);
     try {
-      const har = parseHar(await readText());
+      const text = await readText();
+      await nextPaint(); // let "Reading capture…" show before parsing blocks the thread
+      if (load !== latestLoad.current) return; // a newer file was chosen meanwhile
+      const har = parseHar(text);
       setCapture({ har, name });
       if (sample) {
         setWorkflow(sample.workflow);
@@ -83,12 +99,14 @@ export function Workbench() {
     } catch (cause) {
       setError(cause instanceof HarParseError ? cause.message : "Could not read this file.");
     } finally {
-      setBusy(false);
+      if (load === latestLoad.current) setBusy(false);
     }
   }
 
   const explanation = ai.status === "done" ? ai.explanation : undefined;
+  const analysis = result?.analysis;
   const selected = analysis?.endpoints.find((e) => e.id === selectedId) ?? analysis?.endpoints[0];
+  const report = () => (result ? toMarkdown(result.analysis, result.workflow, explanation) : "");
 
   return (
     <div className="flex flex-col gap-6">
@@ -103,7 +121,7 @@ export function Workbench() {
         onFile={(file) => loadText(() => file.text(), file.name)}
         onPaste={(text) => loadText(async () => text, "pasted HAR")}
         onSample={(sample) =>
-          loadText(async () => (await fetch(sample.file)).text(), sample.label, sample)
+          loadText(() => fetchText(sample.file), sample.label, sample)
         }
         onAnalyze={capture ? () => run(capture.har, workflow, markers) : undefined}
       />
@@ -125,11 +143,11 @@ export function Workbench() {
                     </span>
                   </h2>
                   <div className="flex gap-2">
-                    <CopyButton label="Copy report" text={() => toMarkdown(analysis, workflow, explanation)} />
+                    <CopyButton label="Copy report" text={report} />
                     <button
                       type="button"
                       className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                      onClick={() => download("api-trace.md", toMarkdown(analysis, workflow, explanation))}
+                      onClick={() => download("api-trace.md", report())}
                     >
                       Download report (.md)
                     </button>
@@ -157,9 +175,21 @@ export function Workbench() {
   );
 }
 
+const AI_FAILED = "The AI request failed. Results use the built-in ranking.";
+
+async function fetchText(url: string): Promise<string> {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`Could not load ${url}`);
+  return response.text();
+}
+
+function nextPaint(): Promise<void> {
+  return new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve)));
+}
+
 function download(filename: string, text: string) {
   const url = URL.createObjectURL(new Blob([text], { type: "text/markdown" }));
   const link = Object.assign(document.createElement("a"), { href: url, download: filename });
   link.click();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
