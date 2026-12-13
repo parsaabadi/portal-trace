@@ -41,7 +41,7 @@ const MAX_JSON_DEPTH = 64;
 export function parseHar(text: string): Har {
   let data: unknown;
   try {
-    data = JSON.parse(text.replace(/^﻿/, ""));
+    data = JSON.parse(text.replace(/^\uFEFF/, ""));
   } catch {
     throw new HarParseError("This is not valid JSON. Export or copy the whole capture again.");
   }
