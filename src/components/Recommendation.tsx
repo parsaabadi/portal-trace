@@ -1,62 +1,86 @@
 import type { Analysis } from "@/lib/analyze";
+import type { Explanation } from "@/lib/catalog";
 import { title } from "@/lib/markdown";
-import type { AiState } from "./Workbench";
+import { cardClass, focusRing } from "./ui";
 
-const CONFIDENCE: Record<string, string> = {
-  high: "bg-emerald-100 text-emerald-800",
-  medium: "bg-amber-100 text-amber-800",
-  low: "bg-slate-100 text-slate-700",
-};
+export type AiState =
+  | { status: "idle" }
+  | { status: "loading" }
+  | { status: "done"; explanation: Explanation }
+  | { status: "unavailable"; message: string };
 
 export function Recommendation({ ai, analysis, onSelect }: { ai: AiState; analysis: Analysis; onSelect: (id: string) => void }) {
   if (ai.status === "idle") {
-    return <Panel>Describe the workflow and press Analyze to have the AI pick the call. Endpoints below use the built-in ranking.</Panel>;
+    return <Status>Describe the workflow and press Analyze for an AI recommendation. Endpoints below use the built-in ranking.</Status>;
   }
-  if (ai.status === "loading") return <Panel>Asking the AI which call implements the workflow…</Panel>;
-  if (ai.status === "unavailable") return <Panel tone="warning">{ai.message}</Panel>;
+  if (ai.status === "loading") {
+    return (
+      <Status>
+        <span aria-hidden className="mr-2.5 inline-block size-1.5 animate-pulse rounded-full bg-accent align-middle" />
+        Ranking endpoints against the workflow…
+      </Status>
+    );
+  }
+  if (ai.status === "unavailable") {
+    return (
+      <Status>
+        <span className="font-medium text-slate-900">AI ranking unavailable.</span> Endpoints below use the built-in ranking.{" "}
+        <span className="text-slate-600">{ai.message}</span>
+      </Status>
+    );
+  }
 
   const { candidates, integrationNotes } = ai.explanation;
   return (
-    <section className="rounded-lg border border-indigo-200 bg-indigo-50/60 p-4">
-      <h2 className="text-sm font-semibold text-slate-900">
-        {candidates.length > 0 ? "Most likely call for this workflow" : "The AI found no call that matches this workflow"}
-      </h2>
-      <ol className="mt-2 flex flex-col gap-2">
-        {candidates.map((candidate, index) => {
-          const endpoint = analysis.endpoints.find((e) => e.id === candidate.endpointId);
-          if (!endpoint) return null;
-          return (
-            <li key={index}>
-              <button type="button" onClick={() => onSelect(endpoint.id)} className="text-left font-mono text-sm font-medium text-indigo-800 hover:underline">
-                {title(endpoint)}
-              </button>
-              <span className={`ml-2 rounded px-1.5 py-0.5 text-[11px] font-medium ${CONFIDENCE[candidate.confidence]}`}>
-                {candidate.confidence} confidence
-              </span>
-              <p className="text-sm text-slate-700">{candidate.reasoning}</p>
-            </li>
-          );
-        })}
-      </ol>
-      {integrationNotes.length > 0 && (
-        <>
-          <h3 className="mt-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Integration notes</h3>
-          <ul className="mt-1 list-disc space-y-0.5 pl-5 text-sm text-slate-700">
-            {integrationNotes.map((note, index) => (
-              <li key={index}>{note}</li>
-            ))}
-          </ul>
-        </>
-      )}
-      <p className="mt-3 text-xs text-slate-500">AI-generated from endpoint structure only. Verify against the details below.</p>
+    <section className={`${cardClass} p-5`}>
+      <div className="grid gap-x-10 gap-y-5 lg:grid-cols-2">
+        <div>
+          <h2 className="text-base font-semibold text-slate-900">
+            {candidates.length > 0 ? "Recommended call" : "No call matches this workflow"}
+          </h2>
+          <ol className="mt-3 flex flex-col gap-3">
+            {candidates.map((candidate, index) => {
+              const endpoint = analysis.endpoints.find((e) => e.id === candidate.endpointId);
+              if (!endpoint) return null;
+              return (
+                <li key={index}>
+                  <button
+                    type="button"
+                    onClick={() => onSelect(endpoint.id)}
+                    className={`rounded text-left font-mono text-[13px] font-medium break-all text-accent underline-offset-2 hover:underline ${focusRing}`}
+                  >
+                    {title(endpoint)}
+                  </button>
+                  <p className="mt-1 text-sm leading-6 text-slate-700">
+                    {candidate.reasoning} <span className="whitespace-nowrap text-slate-600">({candidate.confidence} confidence)</span>
+                  </p>
+                </li>
+              );
+            })}
+          </ol>
+        </div>
+        {integrationNotes.length > 0 && (
+          <div>
+            <h3 className="text-sm font-semibold text-slate-900">Integration notes</h3>
+            <ul className="mt-3 list-disc space-y-1.5 pl-4 text-[13px] leading-5 text-slate-700 marker:text-slate-400">
+              {integrationNotes.map((note, index) => (
+                <li key={index}>{note}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </div>
+      <p className="mt-4 border-t border-slate-200 pt-3 text-xs text-slate-600">
+        Written by an AI model from endpoint structure alone: methods, paths, field names and types. It has not seen field values,
+        so verify it against the details below.
+      </p>
     </section>
   );
 }
 
-function Panel({ children, tone }: { children: React.ReactNode; tone?: "warning" }) {
-  const color = tone === "warning" ? "border-amber-200 bg-amber-50 text-amber-900" : "border-slate-200 bg-white text-slate-600";
+function Status({ children }: { children: React.ReactNode }) {
   return (
-    <section role="status" className={`rounded-lg border px-4 py-3 text-sm ${color}`}>
+    <section role="status" className={`${cardClass} px-5 py-3 text-[13px] leading-5 text-slate-700`}>
       {children}
     </section>
   );

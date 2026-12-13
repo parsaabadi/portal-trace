@@ -64,7 +64,7 @@ describe("parseHar", () => {
     });
   });
 
-  it("recognises a URL-encoded body sent without a content type, and refuses absurdly deep JSON", () => {
+  it("recognizes a URL-encoded body sent without a content type, and refuses absurdly deep JSON", () => {
     const untyped = entry("https://a.example");
     untyped.request.postData = { text: "username=bob&password=hunter2" };
     expect(parseRequestBody(untyped)).toEqual({ kind: "form", fields: [{ name: "username", value: "bob" }, { name: "password", value: "hunter2" }] });

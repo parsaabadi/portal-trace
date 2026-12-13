@@ -1,7 +1,8 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
+  // The idle dev badge overlaps the page on narrow screens. Errors still surface.
+  devIndicators: false,
   cacheComponents: true,
   partialPrefetching: true,
   turbopack: {

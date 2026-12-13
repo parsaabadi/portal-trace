@@ -20,7 +20,7 @@ You will record what the portal sends over the network while you perform one tas
 5. Click the **Clear** button (a circle with a line through it) so the list is empty.
 6. Perform the task in the portal, from start to finish, including the final Save or Submit.
 7. In the Network panel, click the **download arrow** (Export HAR). Choose **Export HAR (sanitized)** and save the file.
-8. Send the file to us through your organisation's approved channel, along with the test values you typed.
+8. Send the file to us through your organization's approved channel, along with the test values you typed.
 
 ## If something does not work
 

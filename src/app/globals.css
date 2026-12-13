@@ -5,7 +5,14 @@
   --font-mono: var(--font-geist-mono);
 }
 
+@theme {
+  /* The one accent. Used only for links, the selected endpoint and the
+     recommended call. Everything else is neutral, amber (warning) or red (failure). */
+  --color-accent: #0f766e;
+  --color-accent-soft: #f0fdfa;
+}
+
 body {
-  background: #f8fafc;
-  color: #0f172a;
+  background: var(--color-slate-50);
+  color: var(--color-slate-900);
 }

@@ -8,7 +8,7 @@ const MAX_BODY_BYTES = 300_000;
 export async function POST(request: Request): Promise<Response> {
   const apiKey = process.env.OPENAI_API_KEY;
   if (!apiKey) {
-    return error(503, "AI ranking is off: OPENAI_API_KEY is not set on the server.");
+    return error(503, "OPENAI_API_KEY is not set on the server.");
   }
 
   const text = await request.text();
@@ -29,7 +29,7 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json(explanation);
   } catch (cause) {
     console.error("explain failed:", cause instanceof Error ? cause.message : cause);
-    return error(502, "The AI request failed. Results below use the built-in ranking.");
+    return error(502, "The request to the model failed.");
   }
 }
 

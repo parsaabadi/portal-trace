@@ -1,64 +1,78 @@
 "use client";
 
 import { useRef, useState } from "react";
-import type { Sample } from "./Workbench";
+import { Button, cardClass, focusRing, inputClass } from "./ui";
+
+export interface Sample {
+  label: string;
+  file: string;
+  workflow: string;
+  markers: string;
+}
 
 const SAMPLES: Sample[] = [
   {
-    label: "OpenMRS demo, patient search",
+    label: "OpenMRS search (real)",
     file: "/samples/openmrs-patient-search.har",
     workflow: "Search for a patient by name",
     markers: "ZZTEST",
   },
   {
-    label: "synthetic booking portal",
+    label: "Booking (synthetic)",
     file: "/samples/synthetic-booking.har",
     workflow: "Book an appointment for a patient",
     markers: "ZZTEST",
   },
   {
-    label: "synthetic legacy form portal",
+    label: "Legacy forms (synthetic)",
     file: "/samples/synthetic-legacy.har",
     workflow: "Save a new appointment",
     markers: "ZZTEST",
   },
 ];
 
-interface Props {
-  captureName?: string;
-  busy: boolean;
-  error: string | null;
+// What leaves the browser, stated next to the field whose text is sent.
+// The page header repeats the short form on every screen.
+const AI_DISCLOSURE =
+  "Markers are matched in the browser. For AI ranking, the workflow text and each endpoint’s structure (method, path, field names and types) are sent to OpenAI; field values are not.";
+
+const linkClass = `rounded text-left text-[13px] text-accent underline-offset-2 hover:underline ${focusRing}`;
+const errorClass = "rounded-md border border-red-200 bg-red-50 px-3 py-2 text-[13px] text-red-800";
+
+interface FieldsProps {
   workflow: string;
   markers: string;
   onWorkflowChange: (value: string) => void;
   onMarkersChange: (value: string) => void;
+}
+
+interface StartProps extends FieldsProps {
+  busy: boolean;
+  error: string | null;
   onFile: (file: File) => void;
   onPaste: (text: string) => void;
   onSample: (sample: Sample) => void;
-  /** Undefined until a capture is loaded. */
-  onAnalyze?: () => void;
 }
 
-const inputClass =
-  "w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200";
-
-export function CaptureInput(props: Props) {
+/** The starting point: no capture loaded yet. Analysis runs as soon as one is. */
+export function CaptureStart(props: StartProps) {
   const fileInput = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
   const [pasting, setPasting] = useState(false);
   const [pasted, setPasted] = useState("");
 
   return (
-    <section className="rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
-      <form
-        className="grid gap-5 md:grid-cols-2"
-        onSubmit={(event) => {
-          event.preventDefault();
-          props.onAnalyze?.();
-        }}
-      >
-        <div className="flex flex-col gap-2">
-          <span className="text-sm font-medium text-slate-900">1. Capture</span>
+    <div className="mx-auto flex w-full max-w-2xl flex-col gap-6 py-6">
+      <div>
+        <h1 className="text-xl font-semibold tracking-tight text-slate-900">Find the API call behind a portal workflow</h1>
+        <p className="mt-2 text-sm leading-6 text-slate-600">
+          Load a network capture (HAR) recorded on the customer’s machine. Portal Trace lists the portal’s internal endpoints, ranks
+          them against the workflow, and writes the request code.
+        </p>
+      </div>
+
+      <section className={`${cardClass} flex flex-col gap-5 p-5`}>
+        <div className="flex flex-col gap-3">
           <button
             type="button"
             onClick={() => fileInput.current?.click()}
@@ -73,23 +87,14 @@ export function CaptureInput(props: Props) {
               const file = event.dataTransfer.files[0];
               if (file) props.onFile(file);
             }}
-            className={`flex min-h-28 flex-1 flex-col items-center justify-center rounded-md border-2 border-dashed px-4 py-5 text-center text-sm transition-colors ${
-              dragging ? "border-indigo-500 bg-indigo-50" : "border-slate-300 bg-slate-50 hover:border-slate-400"
+            className={`flex min-h-32 flex-col items-center justify-center gap-1 rounded-md border border-dashed px-4 py-6 text-center transition-colors ${focusRing} ${
+              dragging ? "border-accent bg-accent-soft" : "border-slate-300 bg-slate-50 hover:border-slate-400 hover:bg-slate-100"
             }`}
           >
-            {props.busy ? (
-              <span className="text-slate-600">Reading capture…</span>
-            ) : props.captureName ? (
-              <>
-                <span className="font-medium text-slate-900">{props.captureName}</span>
-                <span className="text-slate-500">Drop another .har file to replace it</span>
-              </>
-            ) : (
-              <>
-                <span className="font-medium text-slate-900">Drop a .har file here, or click to choose</span>
-                <span className="text-slate-500">It is analyzed in this browser tab and never uploaded.</span>
-              </>
-            )}
+            <span className="text-sm font-medium text-slate-900">
+              {props.busy ? "Reading capture…" : "Drop a .har file here, or click to choose one"}
+            </span>
+            <span className="text-[13px] text-slate-600">The file is read in this browser tab. It is not uploaded or stored.</span>
           </button>
           <input
             ref={fileInput}
@@ -102,87 +107,135 @@ export function CaptureInput(props: Props) {
               event.target.value = "";
             }}
           />
-          <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
-            <button type="button" className="text-indigo-700 hover:underline" onClick={() => setPasting(!pasting)}>
-              {pasting ? "Hide paste box" : "Paste “Copy all as HAR” text instead"}
-            </button>
-            {SAMPLES.map((sample) => (
-              <button key={sample.file} type="button" className="text-indigo-700 hover:underline" onClick={() => props.onSample(sample)}>
-                Sample: {sample.label}
-              </button>
-            ))}
-          </div>
-          {pasting && (
-            <div className="flex flex-col gap-2">
-              <textarea
-                aria-label="HAR text"
-                className={`${inputClass} h-24 font-mono text-xs`}
-                placeholder='{"log": {"entries": [ … ]}}'
-                value={pasted}
-                onChange={(event) => setPasted(event.target.value)}
-              />
-              <button
-                type="button"
-                disabled={!pasted.trim()}
-                className="self-start rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-                onClick={() => props.onPaste(pasted)}
-              >
-                Use pasted text
-              </button>
-            </div>
-          )}
+
           {props.error && (
-            <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-800">
+            <p role="alert" className={errorClass}>
               {props.error}
             </p>
           )}
+
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="mr-1 text-[13px] text-slate-600">Or try a sample:</span>
+            {SAMPLES.map((sample) => (
+              <Button key={sample.file} onClick={() => props.onSample(sample)}>
+                {sample.label}
+              </Button>
+            ))}
+          </div>
+
+          <div className="flex flex-col gap-2">
+            <button type="button" aria-expanded={pasting} onClick={() => setPasting(!pasting)} className={`self-start ${linkClass}`}>
+              {pasting ? "Hide the paste box" : "Downloads blocked? Paste “Copy all as HAR” text instead"}
+            </button>
+            {pasting && (
+              <>
+                <textarea
+                  aria-label="HAR text"
+                  className={`${inputClass} h-28 py-2 font-mono text-xs`}
+                  placeholder='{"log": {"entries": [ … ]}}'
+                  value={pasted}
+                  onChange={(event) => setPasted(event.target.value)}
+                />
+                <Button className="self-start" disabled={!pasted.trim()} onClick={() => props.onPaste(pasted)}>
+                  Analyze pasted text
+                </Button>
+              </>
+            )}
+          </div>
         </div>
 
-        <div className="flex flex-col gap-3">
-          <label className="flex flex-col gap-1.5">
-            <span className="text-sm font-medium text-slate-900">2. What was done in the portal?</span>
-            <input
-              className={inputClass}
-              placeholder="e.g. Book an appointment for a patient"
-              maxLength={500}
-              value={props.workflow}
-              onChange={(event) => props.onWorkflowChange(event.target.value)}
-            />
-            <span className="text-xs text-slate-500">Sent to the AI together with endpoint structure. No captured values are sent.</span>
-          </label>
-          <label className="flex flex-col gap-1.5">
-            <span className="text-sm font-medium text-slate-900">3. Marker values typed during the workflow</span>
-            <input
-              className={inputClass}
-              placeholder="e.g. ZZTEST, 555-0142"
-              value={props.markers}
-              onChange={(event) => props.onMarkersChange(event.target.value)}
-            />
-            <span className="text-xs text-slate-500">Comma-separated. Matched locally; the request that carried them ranks first.</span>
-          </label>
-          <button
-            type="submit"
-            disabled={!props.onAnalyze || props.busy}
-            className="self-start rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:bg-slate-300"
-          >
-            Analyze
-          </button>
+        <div className="flex flex-col gap-3 border-t border-slate-200 pt-5">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <WorkflowFields {...props} />
+          </div>
+          <p className="text-xs leading-5 text-slate-600">Both are optional and can be added after loading. {AI_DISCLOSURE}</p>
         </div>
-      </form>
+      </section>
 
-      <details className="mt-4 border-t border-slate-100 pt-3 text-sm text-slate-700">
-        <summary className="cursor-pointer text-sm font-medium text-slate-700">How to capture on a locked-down machine</summary>
-        <ol className="mt-2 list-decimal space-y-1 pl-5">
-          <li>In Chrome or Edge, open the portal and press F12 (or Ctrl+Shift+I). Open the Network tab.</li>
-          <li>Tick “Preserve log”, then click the clear button (🚫).</li>
-          <li>Perform one workflow, using a made-up test value such as ZZTEST where you can type one.</li>
-          <li>Click the download arrow, “Export HAR (sanitized)”. If downloads are blocked, right-click a request and choose “Copy all as HAR (sanitized)”.</li>
-          <li>Send the file through your organisation’s approved channel.</li>
+      <section className="px-1">
+        <h2 className="text-sm font-semibold text-slate-900">Recording a capture on a locked-down machine</h2>
+        <ol className="mt-2 list-decimal space-y-1.5 pl-5 text-[13px] leading-5 text-slate-700">
+          <li>In Chrome or Edge, open the portal and press F12 (or Ctrl+Shift+I), then open the Network tab.</li>
+          <li>Tick “Preserve log” and click the Clear button so the list is empty.</li>
+          <li>Perform one workflow. Where you can type a value, use a made-up one such as ZZTEST.</li>
+          <li>Click the download arrow and choose “Export HAR (sanitized)”.</li>
+          <li>Send the file through your organization’s approved channel, with the test values you typed.</li>
         </ol>
-        <p className="mt-2 text-xs text-slate-500">
-          Nothing is installed. If F12 does nothing, developer tools are disabled by policy and IT needs to allow them for the portal URL.
+        <p className="mt-2 text-xs leading-5 text-slate-600">
+          Nothing is installed. If F12 does nothing, developer tools are disabled by policy and IT must allow them for the portal’s
+          address. A sanitized export removes cookies and authorization headers, but it can still contain patient data from the
+          screens that were visited.
         </p>
-      </details>
+      </section>
+    </div>
+  );
+}
+
+interface BarProps extends FieldsProps {
+  captureName: string;
+  error: string | null;
+  onAnalyze: () => void;
+  onReset: () => void;
+}
+
+/** The same inputs once a capture is loaded, compressed to one row so results come first. */
+export function CaptureBar(props: BarProps) {
+  return (
+    <section className={`${cardClass} p-5`}>
+      <form
+        className="grid items-end gap-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,2fr)_minmax(0,1.3fr)_auto]"
+        onSubmit={(event) => {
+          event.preventDefault();
+          props.onAnalyze();
+        }}
+      >
+        <div className="flex min-w-0 flex-col gap-1.5">
+          <span className="text-xs font-medium text-slate-600">Capture</span>
+          <div className="flex h-8 items-center gap-3">
+            <span className="min-w-0 truncate text-sm font-medium text-slate-900" title={props.captureName}>
+              {props.captureName}
+            </span>
+            <button type="button" onClick={props.onReset} className={`shrink-0 ${linkClass}`}>
+              New capture
+            </button>
+          </div>
+        </div>
+        <WorkflowFields {...props} />
+        <Button type="submit" variant="primary">
+          Analyze
+        </Button>
+      </form>
+      {props.error && (
+        <p role="alert" className={`mt-3 ${errorClass}`}>
+          {props.error}
+        </p>
+      )}
     </section>
+  );
+}
+
+function WorkflowFields(props: FieldsProps) {
+  return (
+    <>
+      <label className="flex min-w-0 flex-col gap-1.5">
+        <span className="text-xs font-medium text-slate-600">Workflow performed in the portal</span>
+        <input
+          className={inputClass}
+          placeholder="Book an appointment for a patient"
+          maxLength={500}
+          value={props.workflow}
+          onChange={(event) => props.onWorkflowChange(event.target.value)}
+        />
+      </label>
+      <label className="flex min-w-0 flex-col gap-1.5">
+        <span className="text-xs font-medium text-slate-600">Marker values typed during it</span>
+        <input
+          className={inputClass}
+          placeholder="ZZTEST, 555-0142"
+          value={props.markers}
+          onChange={(event) => props.onMarkersChange(event.target.value)}
+        />
+      </label>
+    </>
   );
 }

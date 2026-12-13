@@ -14,7 +14,7 @@ cp .env.example .env.local   # add your OpenAI key; optional
 npm run dev                  # http://localhost:3000
 ```
 
-Click a **Sample** link to see a result without recording anything. Without an API key everything works except the AI ranking and descriptions; the app says so and uses its built-in ranking.
+Click one of the sample buttons on the start screen to see a result without recording anything. Without an API key everything works except the AI ranking and descriptions; the app says so and uses its built-in ranking.
 
 ```bash
 npm test         # unit tests
@@ -30,7 +30,7 @@ npm run eval     # ranking accuracy: built-in ranking vs LLM
    - *Endpoints* are grouped and ranked. The request that carried a marker value ranks first.
    - Each endpoint shows its shapes, auth, the values it reuses from earlier responses (IDs, CSRF tokens) and where they came from, and request code.
    - The *AI recommendation* names the most likely call, explains why, and describes every endpoint.
-   - *Download report* produces a Markdown document with no captured values, for an integration ticket.
+   - *Export Markdown* produces a report built from structure and templates, without captured values, for an integration ticket.
 
 ## Why a HAR
 
@@ -64,7 +64,7 @@ src/lib/            pure functions, no framework imports, unit-tested
   markdown.ts       the value-free report
 src/server/explain.ts          prompt + OpenAI structured-output call
 src/app/api/explain/route.ts   the only server endpoint
-src/components/                UI
+src/components/                UI; ui.tsx holds the shared button, input and focus styles
 evals/                         labeled cases and the accuracy script
 ```
 

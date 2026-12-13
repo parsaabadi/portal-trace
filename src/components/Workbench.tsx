@@ -2,28 +2,15 @@
 
 import { useRef, useState } from "react";
 import { Analysis, analyze } from "@/lib/analyze";
-import { Explanation, explanationSchema, toCatalog } from "@/lib/catalog";
+import { explanationSchema, toCatalog } from "@/lib/catalog";
 import { Har, HarParseError, parseHar } from "@/lib/har";
 import { toMarkdown } from "@/lib/markdown";
-import { CaptureInput } from "./CaptureInput";
-import { CopyButton } from "./CopyButton";
+import { CaptureBar, CaptureStart, Sample } from "./CaptureInput";
 import { EndpointDetail } from "./EndpointDetail";
 import { EndpointList } from "./EndpointList";
 import { HealthNotes } from "./HealthNotes";
-import { Recommendation } from "./Recommendation";
-
-export type AiState =
-  | { status: "idle" }
-  | { status: "loading" }
-  | { status: "done"; explanation: Explanation }
-  | { status: "unavailable"; message: string };
-
-export interface Sample {
-  label: string;
-  file: string;
-  workflow: string;
-  markers: string;
-}
+import { AiState, Recommendation } from "./Recommendation";
+import { Button, CopyButton } from "./ui";
 
 export function Workbench() {
   const [capture, setCapture] = useState<{ har: Har; name: string } | null>(null);
@@ -37,6 +24,7 @@ export function Workbench() {
   const [busy, setBusy] = useState(false);
   const pendingExplain = useRef<AbortController | null>(null);
   const latestLoad = useRef(0);
+  const detail = useRef<HTMLElement>(null);
 
   function run(har: Har, workflowText: string, markerText: string) {
     setError(null);
@@ -46,16 +34,16 @@ export function Workbench() {
       setSelectedId("e1");
       void requestExplanation(analysis, workflowText.trim());
     } catch (cause) {
-      // parseHar normalises the input, so this is a bug in the analysis, not a bad file.
+      // parseHar already normalized the input, so this is a bug in the analysis, not a bad file.
       console.error(cause);
       setResult(null);
       setError("This capture could not be analyzed. The error is in the browser console.");
     }
   }
 
-  async function requestExplanation(result: Analysis, workflowText: string) {
+  async function requestExplanation(analysis: Analysis, workflowText: string) {
     pendingExplain.current?.abort();
-    if (!workflowText || result.endpoints.length === 0) {
+    if (!workflowText || analysis.endpoints.length === 0) {
       setAi({ status: "idle" });
       return;
     }
@@ -63,11 +51,12 @@ export function Workbench() {
     pendingExplain.current = controller;
     setAi({ status: "loading" });
     try {
-      // Only the workflow text and the value-free catalog leave the browser.
+      // The only request that carries anything derived from the capture:
+      // the workflow text and the catalog of endpoint structure.
       const response = await fetch("/api/explain", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ workflow: workflowText.slice(0, 500), catalog: toCatalog(result) }),
+        body: JSON.stringify({ workflow: workflowText.slice(0, 500), catalog: toCatalog(analysis) }),
         signal: controller.signal,
       });
       const body = await response.json();
@@ -103,79 +92,86 @@ export function Workbench() {
     }
   }
 
-  const explanation = ai.status === "done" ? ai.explanation : undefined;
+  function reset() {
+    pendingExplain.current?.abort();
+    setCapture(null);
+    setResult(null);
+    setAi({ status: "idle" });
+    setError(null);
+  }
+
+  function select(id: string) {
+    setSelectedId(id);
+    // Below the two-column layout the detail panel is under the list, out of view.
+    if (!window.matchMedia("(min-width: 1024px)").matches) detail.current?.scrollIntoView();
+  }
+
+  const fields = { workflow, markers, onWorkflowChange: setWorkflow, onMarkersChange: setMarkers };
+
+  if (!capture) {
+    return (
+      <CaptureStart
+        {...fields}
+        busy={busy}
+        error={error}
+        onFile={(file) => loadText(() => file.text(), file.name)}
+        onPaste={(text) => loadText(async () => text, "Pasted HAR")}
+        onSample={(sample) => loadText(() => fetchText(sample.file), sample.label, sample)}
+      />
+    );
+  }
+
   const analysis = result?.analysis;
+  const explanation = ai.status === "done" ? ai.explanation : undefined;
   const selected = analysis?.endpoints.find((e) => e.id === selectedId) ?? analysis?.endpoints[0];
   const report = () => (result ? toMarkdown(result.analysis, result.workflow, explanation) : "");
 
   return (
-    <div className="flex flex-col gap-6">
-      <CaptureInput
-        captureName={capture?.name}
-        busy={busy}
+    <>
+      <CaptureBar
+        {...fields}
+        captureName={capture.name}
         error={error}
-        workflow={workflow}
-        markers={markers}
-        onWorkflowChange={setWorkflow}
-        onMarkersChange={setMarkers}
-        onFile={(file) => loadText(() => file.text(), file.name)}
-        onPaste={(text) => loadText(async () => text, "pasted HAR")}
-        onSample={(sample) =>
-          loadText(() => fetchText(sample.file), sample.label, sample)
-        }
-        onAnalyze={capture ? () => run(capture.har, workflow, markers) : undefined}
+        onAnalyze={() => run(capture.har, workflow, markers)}
+        onReset={reset}
       />
 
-      {analysis && (
+      {analysis && <HealthNotes notes={analysis.health} />}
+
+      {analysis && selected && (
         <>
-          <HealthNotes notes={analysis.health} />
+          <Recommendation ai={ai} analysis={analysis} onSelect={select} />
 
-          {analysis.endpoints.length > 0 && selected && (
-            <>
-              <Recommendation ai={ai} analysis={analysis} onSelect={setSelectedId} />
-
-              <section>
-                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                  <h2 className="text-sm font-semibold text-slate-900">
-                    {analysis.endpoints.length} endpoints on {analysis.siteHost}
-                    <span className="ml-2 font-normal text-slate-500">
-                      from {analysis.totalEntries} captured requests
-                    </span>
-                  </h2>
-                  <div className="flex gap-2">
-                    <CopyButton label="Copy report" text={report} />
-                    <button
-                      type="button"
-                      className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                      onClick={() => download("api-trace.md", report())}
-                    >
-                      Download report (.md)
-                    </button>
-                  </div>
-                </div>
-                <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-                  <EndpointList
-                    endpoints={analysis.endpoints}
-                    explanation={explanation}
-                    selectedId={selected.id}
-                    onSelect={setSelectedId}
-                  />
-                  <EndpointDetail
-                    key={selected.id}
-                    endpoint={selected}
-                    described={explanation?.endpoints.find((e) => e.endpointId === selected.id)}
-                  />
-                </div>
-              </section>
-            </>
-          )}
+          <section className="flex flex-col gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 className="text-base font-semibold text-slate-900">
+                {analysis.endpoints.length === 1 ? "1 endpoint" : `${analysis.endpoints.length} endpoints`}
+                <span className="ml-2.5 text-[13px] font-normal text-slate-600">
+                  {analysis.siteHost} · {analysis.totalEntries} requests captured
+                </span>
+              </h2>
+              <div className="flex gap-2">
+                <CopyButton label="Copy report" text={report} />
+                <Button onClick={() => download("api-trace.md", report())}>Export Markdown</Button>
+              </div>
+            </div>
+            <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+              <EndpointList endpoints={analysis.endpoints} explanation={explanation} selectedId={selected.id} onSelect={select} />
+              <EndpointDetail
+                key={selected.id}
+                ref={detail}
+                endpoint={selected}
+                described={explanation?.endpoints.find((e) => e.endpointId === selected.id)}
+              />
+            </div>
+          </section>
         </>
       )}
-    </div>
+    </>
   );
 }
 
-const AI_FAILED = "The AI request failed. Results use the built-in ranking.";
+const AI_FAILED = "The AI request failed.";
 
 async function fetchText(url: string): Promise<string> {
   const response = await fetch(url);

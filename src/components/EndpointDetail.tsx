@@ -4,48 +4,54 @@ import { useState } from "react";
 import type { Endpoint } from "@/lib/analyze";
 import { formatShape } from "@/lib/shape";
 import { toCurl, toFetch } from "@/lib/snippet";
-import { CopyButton } from "./CopyButton";
-import { MethodBadge } from "./MethodBadge";
+import { cardClass, CopyButton, focusRing, Method } from "./ui";
 
 interface Props {
   endpoint: Endpoint;
   described?: { name: string; purpose: string };
+  ref?: React.Ref<HTMLElement>;
 }
 
-export function EndpointDetail({ endpoint, described }: Props) {
+export function EndpointDetail({ endpoint, described, ref }: Props) {
   const [language, setLanguage] = useState<"fetch" | "curl">("fetch");
   const [values, setValues] = useState<"example" | "template">("example");
 
   const request = values === "example" ? endpoint.example : endpoint.template;
   const snippet = language === "fetch" ? toFetch(request) : toCurl(request);
+  const facts = [
+    endpoint.host,
+    endpoint.callCount === 1 ? "1 call" : `${endpoint.callCount} calls`,
+    `status ${endpoint.statuses.join(", ")}`,
+    endpoint.markersInRequest.length > 0 && `request contains ${endpoint.markersInRequest.join(", ")}`,
+    endpoint.markersInResponse.length > 0 && `response contains ${endpoint.markersInResponse.join(", ")}`,
+  ].filter(Boolean);
 
   return (
-    <article className="flex min-w-0 flex-col gap-5 rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
-      <header className="flex flex-col gap-1.5">
-        <div className="flex items-start gap-2">
-          <MethodBadge method={endpoint.method} />
-          <h3 className="min-w-0 break-all font-mono text-sm font-semibold text-slate-900">
+    <article ref={ref} className={`${cardClass} min-w-0 scroll-mt-4 divide-y divide-slate-200`}>
+      <header className="flex flex-col gap-2 p-5">
+        <h3 className="flex items-start">
+          <Method method={endpoint.method} />
+          <span className="min-w-0 font-mono text-sm leading-5 font-semibold break-all text-slate-900">
             {endpoint.path}
             {endpoint.discriminator && (
-              <span className="text-indigo-700"> [{endpoint.discriminator.name}={endpoint.discriminator.value}]</span>
+              <span className="font-normal text-slate-600">
+                {" "}
+                [{endpoint.discriminator.name}={endpoint.discriminator.value}]
+              </span>
             )}
-          </h3>
-        </div>
+          </span>
+        </h3>
         {described && (
-          <p className="text-sm text-slate-700">
+          <p className="max-w-prose text-sm leading-6 text-slate-700">
             <span className="font-medium text-slate-900">{described.name}.</span> {described.purpose}
           </p>
         )}
-        <p className="text-xs text-slate-500">
-          {endpoint.host} · seen {endpoint.callCount}× · status {endpoint.statuses.join(", ")}
-          {endpoint.markersInRequest.length > 0 && ` · request contains ${endpoint.markersInRequest.join(", ")}`}
-          {endpoint.markersInResponse.length > 0 && ` · response contains ${endpoint.markersInResponse.join(", ")}`}
-        </p>
+        <p className="text-xs leading-5 text-slate-600">{facts.join(" · ")}</p>
       </header>
 
       {endpoint.auth.length > 0 && (
         <Section title="Authentication">
-          <ul className="list-disc space-y-0.5 pl-5 text-sm text-slate-700">
+          <ul className="flex max-w-prose flex-col gap-1 text-[13px] leading-5 text-slate-700">
             {endpoint.auth.map((signal, index) => (
               <li key={index}>{signal.detail}</li>
             ))}
@@ -54,26 +60,27 @@ export function EndpointDetail({ endpoint, described }: Props) {
       )}
 
       {endpoint.prerequisites.length > 0 && (
-        <Section title="Values issued by earlier calls" hint="Fetch these first: the request reuses a value the server returned earlier.">
-          <table className="w-full text-left text-sm">
-            <tbody>
-              {endpoint.prerequisites.map((p, index) => (
-                <tr key={index} className="border-t border-slate-100 align-top first:border-t-0">
-                  <td className="py-1 pr-3 font-mono text-xs text-slate-900">{p.usedIn}</td>
-                  <td className="py-1 pr-3 font-mono text-xs text-slate-500">{p.preview}</td>
-                  <td className="py-1 text-xs text-slate-700">
-                    {p.source ? (
-                      <>
-                        from <span className="font-mono">{p.source.method} {p.source.path}</span>
-                      </>
-                    ) : (
-                      <span className="text-amber-800">source not in this capture (issued before recording, or in a removed cookie)</span>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <Section title="Values issued by earlier calls" hint="The request reuses these, so an integration must fetch them first.">
+          <ul className="divide-y divide-slate-100 text-xs leading-5">
+            {endpoint.prerequisites.map((p, index) => (
+              <li key={index} className="grid gap-x-4 py-1.5 wrap-anywhere sm:grid-cols-[minmax(0,2fr)_minmax(0,1.5fr)_minmax(0,3fr)]">
+                <span className="font-mono text-slate-900">{p.usedIn}</span>
+                <span className="font-mono text-slate-600">{p.preview}</span>
+                <span className="text-slate-700">
+                  {p.source ? (
+                    <>
+                      from{" "}
+                      <span className="font-mono">
+                        {p.source.method} {p.source.path}
+                      </span>
+                    </>
+                  ) : (
+                    "Not in this capture: issued before recording began, or in a cookie the export removed."
+                  )}
+                </span>
+              </li>
+            ))}
+          </ul>
         </Section>
       )}
 
@@ -83,64 +90,84 @@ export function EndpointDetail({ endpoint, described }: Props) {
         </Section>
       )}
       {endpoint.requestBody && (
-        <Section title={`Request body · ${endpoint.requestBody.contentType}`}>
-          {endpoint.requestBody.shape ? <Code text={formatShape(endpoint.requestBody.shape)} /> : <Muted>Not JSON or form data; structure not analyzed.</Muted>}
+        <Section title="Request body" contentType={endpoint.requestBody.contentType}>
+          {endpoint.requestBody.shape ? (
+            <Code text={formatShape(endpoint.requestBody.shape)} />
+          ) : (
+            <Muted>Not JSON or form data, so its structure is not analyzed.</Muted>
+          )}
         </Section>
       )}
-      <Section title={`Response · ${endpoint.response.contentType}`}>
+      <Section title="Response" contentType={endpoint.response.contentType}>
         {endpoint.response.shape ? (
           <Code text={formatShape(endpoint.response.shape)} />
         ) : (
-          <Muted>{endpoint.response.contentType.includes("html") ? "HTML page; structure not analyzed." : "No JSON body captured."}</Muted>
+          <Muted>
+            {endpoint.response.contentType.includes("html") ? "An HTML page. Its structure is not analyzed." : "No JSON body was captured."}
+          </Muted>
         )}
       </Section>
 
       <Section title="Request code">
-        <div className="mb-2 flex flex-wrap items-center gap-3">
+        <div className="mb-3 flex flex-wrap items-center gap-2">
           <Toggle label="Language" value={language} options={["fetch", "curl"]} onChange={setLanguage} />
           <Toggle label="Values" value={values} options={["example", "template"]} onChange={setValues} />
-          <CopyButton text={() => snippet} />
+          <span className="ml-auto">
+            <CopyButton text={() => snippet} />
+          </span>
         </div>
         <Code text={snippet} />
-        <p className="mt-1.5 text-xs text-slate-500">
+        <p className="mt-2 max-w-prose text-xs leading-5 text-slate-600">
           {values === "example"
-            ? "Captured values with credentials masked. This may include patient data: keep it on this screen."
-            : "Every value replaced by a placeholder. Safe to share."}
+            ? "Captured values. Credentials are masked by name and pattern, which is best-effort, and the rest may include patient data. Keep this on screen."
+            : "Values are replaced by typed placeholders. Paths and field names are kept as captured, so read them before sharing."}
         </p>
       </Section>
     </article>
   );
 }
 
-function Section({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
+function Section(props: { title: string; contentType?: string; hint?: string; children: React.ReactNode }) {
   return (
-    <section>
-      <h4 className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500">{title}</h4>
-      {hint && <p className="mb-1.5 text-xs text-slate-500">{hint}</p>}
-      {children}
+    <section className="p-5">
+      <h4 className="mb-2 flex flex-wrap items-baseline gap-x-2 text-[13px] font-semibold text-slate-900">
+        {props.title}
+        {props.contentType && <span className="font-mono text-xs font-normal text-slate-600">{props.contentType}</span>}
+      </h4>
+      {props.hint && <p className="mb-2 text-xs leading-5 text-slate-600">{props.hint}</p>}
+      {props.children}
     </section>
   );
 }
 
 function Code({ text }: { text: string }) {
-  return <pre className="max-h-80 overflow-auto rounded-md bg-slate-900 p-3 font-mono text-xs leading-relaxed text-slate-100">{text}</pre>;
+  return (
+    <pre
+      tabIndex={0}
+      className={`max-h-80 overflow-auto rounded-md border border-slate-200 bg-slate-50 p-3 font-mono text-xs leading-5 text-slate-800 ${focusRing}`}
+    >
+      {text}
+    </pre>
+  );
 }
 
 function Muted({ children }: { children: React.ReactNode }) {
-  return <p className="text-sm text-slate-500">{children}</p>;
+  return <p className="text-[13px] leading-5 text-slate-600">{children}</p>;
 }
 
 function Toggle<T extends string>(props: { label: string; value: T; options: T[]; onChange: (value: T) => void }) {
   const { label, value, options, onChange } = props;
   return (
-    <div role="group" aria-label={label} className="inline-flex rounded-md border border-slate-300 bg-white p-0.5 text-xs">
+    <div role="group" aria-label={label} className="inline-flex h-8 items-center gap-0.5 rounded-md border border-slate-300 bg-white p-0.5">
       {options.map((option) => (
         <button
           key={option}
           type="button"
           aria-pressed={option === value}
           onClick={() => onChange(option)}
-          className={`rounded px-2.5 py-1 font-medium ${option === value ? "bg-slate-900 text-white" : "text-slate-600 hover:text-slate-900"}`}
+          className={`h-full rounded px-2.5 text-[13px] font-medium transition-colors ${focusRing} ${
+            option === value ? "bg-slate-900 text-white" : "text-slate-700 hover:bg-slate-100"
+          }`}
         >
           {option}
         </button>
