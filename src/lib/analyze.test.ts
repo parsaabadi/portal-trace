@@ -7,6 +7,10 @@ import { toMarkdown, title } from "./markdown";
 import { toCurl, toFetch } from "./snippet";
 import { MARKER, PATIENT_UUID, SECRETS, bookingCapture, entry, har, legacyCapture } from "./testing";
 
+// Resolved from this file, so the tests do not depend on the directory they are run from.
+const SAMPLES = new URL("../../public/samples/", import.meta.url);
+const readSample = (name: string) => readFileSync(new URL(name, SAMPLES), "utf8");
+
 describe("analyze: modern JSON portal", () => {
   const analysis = analyze(bookingCapture(), [MARKER]);
   const top = analysis.endpoints[0];
@@ -78,12 +82,40 @@ describe("privacy", () => {
     expect(explainRequestSchema.safeParse(JSON.parse(payload)).success).toBe(true);
   });
 
+  it("sends exactly this for an endpoint: its structure and two marker flags", () => {
+    expect(toCatalog(analysis)[0]).toEqual({
+      id: "e1",
+      method: "POST",
+      path: "/api/appointments",
+      operation: undefined,
+      kind: "api",
+      calls: 1,
+      statuses: [201],
+      query: undefined,
+      requestBody: "{\n  patientUuid: string<uuid>,\n  start: string<date-time>,\n  reason: string,\n  notify: boolean\n}",
+      responseType: "application/json",
+      response: "{\n  id: number,\n  status: string\n}",
+      markerInRequest: true,
+      markerInResponse: false,
+    });
+  });
+
+  it("clips a shape that is too long to send", () => {
+    const wide = Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`field_${"x".repeat(i % 7)}_${i % 100}`, "v"]));
+    const [sent] = toCatalog(analyze(har(entry("https://portal.clinic.example/api/wide", { method: "POST", json: wide }))));
+    expect(sent.requestBody).toHaveLength(1500);
+    expect(sent.requestBody?.endsWith("\n… (truncated)")).toBe(true);
+  });
+
   it("exports no captured values in the Markdown report", () => {
     const report = toMarkdown(analysis, "book an appointment");
     for (const value of [...secretValues, MARKER, PATIENT_UUID, "nurse.demo", "follow-up", "2026-02-03"]) {
       expect(report).not.toContain(value);
     }
     expect(report).toContain('"patientUuid":"<uuid>"');
+    // The report names where a traced value is used and where it was first seen, without any part of the value.
+    expect(report).toContain("`body patientUuid`: first seen in `GET /api/patients`");
+    expect(report).not.toContain(PATIENT_UUID.slice(0, 8));
   });
 
   it("replaces a marker that appears in a URL path", () => {
@@ -231,6 +263,18 @@ describe("values seen in earlier responses", () => {
     expect(prerequisitesOf(capture, "/api/use")).toEqual(["body id <- /api/list", "body code <- /api/list"]);
   });
 
+  it("masks the preview of a value beneath a sensitive key, and ignores responses from other sites", () => {
+    const fromPortal = { Referer: `${site}/app` };
+    const capture = har(
+      entry("https://cdn.tracker.example/config", { requestHeaders: fromPortal, response: { session: "enc-48213-x" } }),
+      entry(`${site}/api/start`, { requestHeaders: fromPortal, response: { ref: "tkt-12345678" } }),
+      entry(`${site}/api/next`, { method: "POST", requestHeaders: fromPortal, json: { credentials: { ref: "tkt-12345678" }, code: "enc-48213-x" } }),
+    );
+    expect(analyze(capture).endpoints.find((e) => e.path === "/api/next")?.prerequisites).toEqual([
+      { usedIn: "body credentials.ref", preview: "<REDACTED>", firstSeenIn: { method: "GET", path: "/api/start" } },
+    ]);
+  });
+
   it("finds a token whose slash PHP escaped in a JSON response", () => {
     const capture = har(
       entry(`${site}/api/session.php`, { responseType: "application/json", response: '{"csrf":"Kx9\\/abc+def12345=="}' }),
@@ -259,6 +303,11 @@ describe("ranking", () => {
       [false, true],
       [false, false],
     ]);
+  });
+
+  it("orders endpoints by their most recent call, not their first", () => {
+    const capture = har(entry(`${site}/api/a`), entry(`${site}/api/b`), entry(`${site}/api/a`));
+    expect(analyze(capture).endpoints.map((e) => e.path)).toEqual(["/api/a", "/api/b"]);
   });
 });
 
@@ -343,6 +392,13 @@ describe("analyze: endpoint details", () => {
     const [rejected] = analyze(har(entry(url, { method: "POST", json: { reason: "check-up" }, status: 422 }))).endpoints;
     expect(rejected.example.body).toEqual({ kind: "json", value: { reason: "check-up" } });
   });
+
+  it("counts a redirect as success, and shows the most recent successful call", () => {
+    const post = (status: number, title: string) =>
+      entry("https://portal.clinic.example/save.php", { method: "POST", type: "document", status, form: { title } });
+    const [endpoint] = analyze(har(post(302, "first"), post(302, "second"), post(500, "rejected"))).endpoints;
+    expect(endpoint.example.body).toMatchObject({ kind: "form", fields: [{ name: "title", value: "second" }] });
+  });
 });
 
 describe("analyze: legacy form portal", () => {
@@ -387,6 +443,11 @@ describe("capture health", () => {
     expect(notes.some((n) => n.startsWith("info: No write requests"))).toBe(true);
   });
 
+  it("counts the calls that did not succeed", () => {
+    const capture = har(entry("https://a.example/api/a", { status: 500 }), entry("https://a.example/api/b", { status: 0 }), entry("https://a.example/api/c", { response: {} }));
+    expect(messages(capture)).toContain("info: 2 calls did not succeed (cancelled, or status 400 and above).");
+  });
+
   it("warns when response bodies are missing", () => {
     const capture = har(entry("https://a.example/api/items", { method: "POST", json: {} }));
     expect(messages(capture).some((n) => n.startsWith("warning: 1 of 1 successful call has no response body"))).toBe(true);
@@ -405,10 +466,14 @@ describe("capture health", () => {
 });
 
 describe("bundled samples", () => {
-  const samples = readdirSync("public/samples").filter((name) => name.endsWith(".har"));
+  const samples = readdirSync(SAMPLES).filter((name) => name.endsWith(".har"));
+
+  it("are the four that the start screen offers", () => {
+    expect(samples.sort()).toEqual(["demo-portal-safari.har", "openmrs-patient-search.har", "synthetic-booking.har", "synthetic-legacy.har"]);
+  });
 
   it.each(samples)("%s parses, yields endpoints, and its catalog is accepted by the API route", (name) => {
-    const analysis = analyze(parseHar(readFileSync(`public/samples/${name}`, "utf8")), [MARKER]);
+    const analysis = analyze(parseHar(readSample(name)), [MARKER]);
     expect(analysis.endpoints.length).toBeGreaterThan(0);
     expect(analysis.health.filter((note) => note.level === "error")).toEqual([]);
     expect(explainRequestSchema.safeParse({ workflow: "x", catalog: toCatalog(analysis) }).success).toBe(true);
@@ -419,7 +484,7 @@ describe("bundled samples", () => {
 // session cookie and CSRF token replaced. Safari writes no resource types, kept one response
 // body, and recorded each redirected form post as a GET to the page it redirected to.
 describe("Safari export of the demo portal", () => {
-  const analysis = analyze(parseHar(readFileSync("public/samples/demo-portal-safari.har", "utf8")), [MARKER]);
+  const analysis = analyze(parseHar(readSample("demo-portal-safari.har")), [MARKER]);
   const find = (name: string) => analysis.endpoints.find((endpoint) => title(endpoint) === name);
   const fieldNames = (name: string) => {
     const shape = find(name)?.requestBody?.shape;

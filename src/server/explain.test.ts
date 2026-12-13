@@ -100,6 +100,21 @@ describe("POST /api/explain", () => {
     expect(modelCall).not.toHaveBeenCalled();
   });
 
+  it("forwards only the fields of the schema, and enforces its limits", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "test-key");
+    modelCall.mockResolvedValue({ output_parsed: empty });
+    const padded = { ...request, patient: "Jane Doe", catalog: request.catalog.map((e) => ({ ...e, example: "captured value" })) };
+    expect((await post(JSON.stringify(padded))).status).toBe(200);
+    expect(JSON.parse(modelCall.mock.calls[0][0].input)).toEqual(JSON.parse(JSON.stringify(request)));
+    modelCall.mockClear();
+
+    expect((await post(JSON.stringify({ ...request, workflow: "w".repeat(501) }))).status).toBe(400);
+    expect((await post(JSON.stringify({ ...request, catalog: Array(41).fill(request.catalog[0]) }))).status).toBe(400);
+    // A body longer than the length it declares is still measured.
+    expect((await post("x".repeat(300_001), { "Content-Type": "application/json", "Content-Length": "10" })).status).toBe(413);
+    expect(modelCall).not.toHaveBeenCalled();
+  });
+
   it("accepts only application/json, which another site cannot send without a preflight", async () => {
     vi.stubEnv("OPENAI_API_KEY", "test-key");
     modelCall.mockResolvedValue({ output_parsed: empty });

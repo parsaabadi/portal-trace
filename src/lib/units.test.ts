@@ -164,6 +164,8 @@ describe("selectApiCalls", () => {
     expect(isSameSite("api.portal.com", "app.portal.com")).toBe(true);
     expect(isSameSite("tracker.com", "portal.com")).toBe(false);
     expect(isSameSite("10.0.0.6", "10.0.0.5")).toBe(false);
+    // Two addresses that end alike are still two hosts.
+    expect(isSameSite("10.0.0.6", "10.1.0.6")).toBe(false);
     expect(isSameSite("localhost", "localhost")).toBe(true);
   });
 });
@@ -253,7 +255,7 @@ describe("masking", () => {
   });
 
   it("covers common credential names without masking ordinary clinical fields", () => {
-    for (const name of ["Authorization", "X-Auth", "PHPSESSID", "X-Session", "sid", "otp", "SAMLResponse", "access_key", "apiKey"]) {
+    for (const name of ["Authorization", "X-Auth", "PHPSESSID", "X-Session", "sid", "otp", "SAMLResponse", "access_key", "apiKey", "client_secret"]) {
       expect(maskValue(name, "v"), name).toBe(MASK);
     }
     for (const name of ["author", "assessment", "zipCode", "Disable-WWW-Authenticate", "keyword"]) {
