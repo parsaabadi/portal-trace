@@ -32,6 +32,12 @@ const SAMPLES: Sample[] = [
     workflow: "Save a new appointment",
     markers: "ZZTEST",
   },
+  {
+    label: "Demo portal (Safari export)",
+    file: "/samples/demo-portal-safari.har",
+    workflow: "Delete an appointment",
+    markers: "ZZTEST",
+  },
 ];
 
 // What leaves the browser. Keep both in step with toCatalog in lib/catalog.ts, which builds the summary.

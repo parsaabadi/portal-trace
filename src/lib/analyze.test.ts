@@ -358,3 +358,75 @@ describe("bundled samples", () => {
     expect(explainRequestSchema.safeParse({ workflow: "x", catalog: toCatalog(analysis) }).success).toBe(true);
   });
 });
+
+// Exported by hand from Safari's Web Inspector while using scripts/demo-portal.mjs, with the
+// session cookie and CSRF token replaced. Safari writes no resource types, kept one response
+// body, and recorded each redirected form post as a GET to the page it redirected to.
+describe("Safari export of the demo portal", () => {
+  const analysis = analyze(parseHar(readFileSync("public/samples/demo-portal-safari.har", "utf8")), [MARKER]);
+  const find = (name: string) => analysis.endpoints.find((endpoint) => title(endpoint) === name);
+  const fieldNames = (name: string) => {
+    const shape = find(name)?.requestBody?.shape;
+    return shape?.kind === "object" ? Object.keys(shape.fields) : [];
+  };
+
+  it("finds the JSON booking, its auth and the patient search", () => {
+    const booking = find("POST /api/appointments");
+    expect(booking?.markersInRequest).toEqual([MARKER]);
+    expect(booking?.auth.map((a) => a.detail)).toEqual(["Cookies sent: portal_session", "CSRF token in header X-CSRF-Token"]);
+    expect(toCurl(booking!.template)).toContain(`--data-raw '{"patientUuid":"<uuid>","date":"<date YYYY-MM-DD>","reason":"<string>"}'`);
+    expect(find("GET /api/patients")?.kind).toBe("api");
+  });
+
+  it("keeps the legacy save and delete, with their fields and without an address", () => {
+    const save = find("POST → /schedule [form_action=save]");
+    const remove = find("POST → /schedule [form_action=delete]");
+    expect(save?.kind).toBe("form");
+    expect(save?.redirected).toEqual({ postedFrom: "/schedule" });
+    expect(save?.markersInRequest).toEqual([MARKER]);
+    expect(fieldNames("POST → /schedule [form_action=save]")).toEqual(["csrf_token", "form_action", "form_pid", "form_date", "form_reason"]);
+    expect(remove?.redirected).toEqual({ postedFrom: "/schedule" });
+    expect(fieldNames("POST → /schedule [form_action=delete]")).toEqual(["csrf_token", "form_action", "form_id"]);
+
+    // The capture does not hold the address the form was posted to, so the code must not offer the redirect target as if it were.
+    for (const request of [save!.example, save!.template, remove!.template]) {
+      expect(toCurl(request)).toContain("curl --globoff -X POST '<FORM_ACTION_URL>'");
+      expect(toFetch(request)).toContain('fetch("<FORM_ACTION_URL>"');
+    }
+    expect(toMarkdown(analysis, "wf")).toContain("The address it was sent to is not in the capture. It is probably the action of a form on `/schedule`.");
+  });
+
+  it("says what the capture lacks", () => {
+    const notes = analysis.health.map((note) => `${note.level}: ${note.message}`);
+    expect(notes.some((note) => note.startsWith("warning: 2 requests were recorded under the address they redirected to, as Safari does"))).toBe(true);
+    expect(notes.some((note) => note.startsWith("warning: 3 of 4 calls have no response body"))).toBe(true);
+    expect(notes.some((note) => note.startsWith("info: This HAR has no Chrome resource types"))).toBe(true);
+  });
+
+  it("keeps the session cookie and CSRF token out of everything shown, exported or sent", () => {
+    const shown = analysis.endpoints.map((e) => toCurl(e.example) + toFetch(e.example) + toCurl(e.template) + JSON.stringify([e.prerequisites, e.auth]));
+    const leaving = [...shown, toMarkdown(analysis, "wf"), JSON.stringify(toCatalog(analysis))].join("\n");
+    expect(leaving).not.toContain("00000000-0000-4000-8000-000000000000");
+    expect(leaving).not.toContain("0123456789abcdef0123456789abcdef");
+    expect(JSON.stringify(toCatalog(analysis))).not.toContain(MARKER);
+  });
+});
+
+describe("a request recorded under the address it redirected to", () => {
+  const site = "https://portal.clinic.example";
+  // No resource type, as in a Safari export.
+  const folded = entry(`${site}/visits`, { type: "", form: { action: "save", note: "x" }, response: "<html></html>", requestHeaders: { Referer: `${site}/visits/new` } });
+
+  it("is a POST whose address is unknown, and is kept apart from real calls to the page it redirected to", () => {
+    const real = entry(`${site}/visits`, { type: "", method: "POST", form: { action: "save", note: "y" }, response: "<html></html>" });
+    const endpoints = analyze(har(folded, real)).endpoints;
+    expect(endpoints.map(title).sort()).toEqual(["POST /visits [action=save]", "POST → /visits [action=save]"]);
+    expect(endpoints.find((e) => e.redirected)?.redirected).toEqual({ postedFrom: "/visits/new" });
+  });
+
+  it("leaves an ordinary page request with query parameters alone", () => {
+    const [endpoint] = analyze(har(entry(`${site}/visits?patient=10432`, { type: "", response: "<html></html>" }))).endpoints;
+    expect(endpoint.method).toBe("GET");
+    expect(endpoint.redirected).toBeUndefined();
+  });
+});

@@ -1,5 +1,5 @@
 import { AuthSignal, detectAuth, looksSanitized } from "./auth";
-import { Discriminator, EndpointGroup, groupCalls, safeDecode } from "./endpoints";
+import { Discriminator, EndpointGroup, groupCalls, safeDecode, templatePath } from "./endpoints";
 import { ApiCall, CallKind, TextResponse, selectApiCalls } from "./filter";
 import { Har, NameValue, asRecord, headerValue } from "./har";
 import { HealthNote, checkHealth, isWrite } from "./health";
@@ -14,6 +14,12 @@ export interface Endpoint {
   method: string;
   host: string;
   path: string;
+  /**
+   * Present when the capture recorded the call under the URL it redirected to, as Safari does.
+   * `path` is then that URL's, and the address the call was sent to is unknown. `postedFrom` is
+   * the page that sent it, where the form with that address is.
+   */
+  redirected?: { postedFrom?: string };
   discriminator?: Discriminator;
   kind: CallKind;
   callCount: number;
@@ -41,6 +47,7 @@ export interface Analysis {
 
 const MIN_MARKER_LENGTH = 3;
 const SESSION_COOKIE = "<SESSION_COOKIE>";
+const UNKNOWN_URL = "<FORM_ACTION_URL>";
 const MEDIA_TYPE = /^[\w.+-]+\/[\w.+-]+$/;
 // Headers whose value describes the API rather than the user. A template keeps
 // the value only in the form listed here; anything else could be data.
@@ -124,6 +131,7 @@ function describeEndpoint(
     method: group.method,
     host: group.host,
     path: group.path,
+    redirected: latest.urlIsRedirectTarget && { postedFrom: refererPath(latest, markers) },
     discriminator: group.discriminator,
     kind: group.kind,
     callCount: calls.length,
@@ -174,10 +182,15 @@ function exampleRequest(call: ApiCall, auth: AuthSignal[]): SnippetRequest {
     .map((h) => ({ name: h.name, value: credentialPlaceholder(h.name) ?? maskValue(h.name, h.value) }));
   return {
     method: call.method,
-    url: maskUrl(call.url),
+    url: call.urlIsRedirectTarget ? UNKNOWN_URL : maskUrl(call.url),
     headers: withSessionCookie(headers, auth),
     body: exampleBody(call),
   };
+}
+
+function refererPath(call: ApiCall, markers: string[]): string | undefined {
+  const referer = headerValue(call.entry.request.headers, "referer");
+  return referer && URL.canParse(referer) ? templatePath(new URL(referer).pathname, markers) : undefined;
 }
 
 function exampleBody(call: ApiCall): SnippetRequest["body"] {
@@ -207,7 +220,7 @@ function templateRequest(
 
   return {
     method: endpoint.method,
-    url: `${latest.url.protocol}//${endpoint.host}${endpoint.path}${query ? `?${query}` : ""}`,
+    url: latest.urlIsRedirectTarget ? UNKNOWN_URL : `${latest.url.protocol}//${endpoint.host}${endpoint.path}${query ? `?${query}` : ""}`,
     headers: withSessionCookie(headers, auth),
     body: templateBody(endpoint, latest),
   };

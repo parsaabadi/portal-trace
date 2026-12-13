@@ -49,6 +49,16 @@ export function checkHealth(input: {
         "Export right after the workflow, with the tab still open.",
     });
   }
+  const redirected = calls.filter((call) => call.urlIsRedirectTarget).length;
+  if (redirected > 0) {
+    notes.push({
+      level: "warning",
+      message:
+        redirected === 1
+          ? "1 request was recorded under the address it redirected to, as Safari does, so the address it was sent to is not in the capture. Chrome and Edge record it."
+          : `${redirected} requests were recorded under the address they redirected to, as Safari does, so the address they were sent to is not in the capture. Chrome and Edge record it.`,
+    });
+  }
   for (const marker of markers.filter((m) => !markersFound.has(m))) {
     notes.push({
       level: "warning",

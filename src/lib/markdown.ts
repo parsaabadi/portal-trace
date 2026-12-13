@@ -31,6 +31,11 @@ export function toMarkdown(analysis: Analysis, workflow: string, explanation?: E
     lines.push(`### ${code(title(endpoint))}`, "");
     if (description) lines.push(`**${description.name}.** ${description.purpose}`, "");
     lines.push(`${endpoint.callCount === 1 ? "1 call" : `${endpoint.callCount} calls`}, status ${endpoint.statuses.join(", ")}.`, "");
+    if (endpoint.redirected) {
+      const { postedFrom } = endpoint.redirected;
+      const where = postedFrom ? ` It is probably the action of a form on ${code(postedFrom)}.` : "";
+      lines.push(`Recorded under the address it redirected to. The address it was sent to is not in the capture.${where}`, "");
+    }
 
     if (endpoint.auth.length > 0) lines.push("**Authentication**", "", ...endpoint.auth.map((a) => `- ${a.detail}`), "");
     if (endpoint.prerequisites.length > 0) {
@@ -56,7 +61,8 @@ export function toMarkdown(analysis: Analysis, workflow: string, explanation?: E
 
 export function title(endpoint: Endpoint): string {
   const operation = endpoint.discriminator ? ` [${endpoint.discriminator.name}=${endpoint.discriminator.value}]` : "";
-  return `${endpoint.method} ${endpoint.path}${operation}`;
+  // The arrow marks a path that is where the call redirected to, not where it was sent.
+  return `${endpoint.method} ${endpoint.redirected ? "→ " : ""}${endpoint.path}${operation}`;
 }
 
 // Paths and field names come from the capture. In a code span they cannot turn into links or headings.

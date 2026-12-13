@@ -92,7 +92,7 @@ export function groupCalls(calls: ApiCall[], markers: string[]): EndpointGroup[]
   for (const call of calls) {
     const path = templatePath(call.url.pathname, markers);
     const discriminator = findDiscriminator(call, markers);
-    const key = [call.method, call.url.host, path, discriminator?.name, discriminator?.value].join(" ");
+    const key = [call.method, call.url.host, path, discriminator?.name, discriminator?.value, call.urlIsRedirectTarget].join(" ");
 
     const group = groups.get(key);
     if (group) group.calls.push(call);

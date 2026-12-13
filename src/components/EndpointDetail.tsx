@@ -40,6 +40,18 @@ export function EndpointDetail({ endpoint, described, codeView, onCodeViewChange
           </p>
         )}
         <p className="text-xs leading-5 text-slate-600">{facts.join(" · ")}</p>
+        {endpoint.redirected && (
+          <p className="max-w-prose text-[13px] leading-5 text-slate-900">
+            Recorded under the address it redirected to, as Safari does. The address it was sent to is not in the capture.
+            {endpoint.redirected.postedFrom && (
+              <>
+                {" "}
+                It is probably the action of a form on <span className="font-mono">{endpoint.redirected.postedFrom}</span>.
+              </>
+            )}{" "}
+            Chrome and Edge record it.
+          </p>
+        )}
       </header>
 
       {endpoint.auth.length > 0 && (

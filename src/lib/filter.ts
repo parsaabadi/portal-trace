@@ -14,6 +14,11 @@ export interface ApiCall {
   entry: HarEntry;
   body: RequestBody;
   responseText?: string;
+  /**
+   * True when the capture recorded this call under the URL it redirected to. `url` is then that
+   * URL, and the address the call was sent to is not in the capture.
+   */
+  urlIsRedirectTarget?: true;
 }
 
 /** A response with a readable body, kept for tracing where request values came from. */
@@ -51,9 +56,15 @@ export function selectApiCalls(har: Har): CallSelection {
     if (text && TEXT_MIME.test(entry.response.content?.mimeType ?? "")) {
       textResponses.push({ index, method, url, text });
     }
-    const kind = classify(entry, method, url);
+    // Safari records a redirected request as one entry: the URL and GET method of the page it
+    // redirected to, with the body of the original request. A browser never sends a body with a
+    // GET, so such an entry is a POST whose own URL the capture does not hold.
+    const body = parseRequestBody(entry);
+    const redirected = method === "GET" && body.kind !== "none";
+    const sentAs = redirected ? "POST" : method;
+    const kind = classify(entry, sentAs, url);
     if (kind) {
-      candidates.push({ index, kind, method, url, entry, body: parseRequestBody(entry), responseText: text });
+      candidates.push({ index, kind, method: sentAs, url, entry, body, responseText: text, urlIsRedirectTarget: redirected || undefined });
     }
   });
 
