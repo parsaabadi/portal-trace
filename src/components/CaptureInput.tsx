@@ -15,7 +15,7 @@ export interface Sample {
 
 const SAMPLES: Sample[] = [
   {
-    label: "OpenMRS search (real)",
+    label: "OpenMRS search (public demo)",
     file: "/samples/openmrs-patient-search.har",
     workflow: "Search for a patient by name",
     markers: "ZZTEST",
@@ -63,6 +63,7 @@ interface FieldsProps {
 interface StartProps extends FieldsProps {
   busy: boolean;
   error: string | null;
+  focusChooser: boolean;
   onFile: (file: File) => void;
   onPaste: (text: string) => void;
   onSample: (sample: Sample) => void;
@@ -102,6 +103,7 @@ export function CaptureStart(props: StartProps) {
         <div className="flex flex-col gap-3">
           <button
             type="button"
+            autoFocus={props.focusChooser}
             onClick={() => fileInput.current?.click()}
             onDragOver={(event) => {
               event.preventDefault();
@@ -191,7 +193,7 @@ export function CaptureStart(props: StartProps) {
         <h2 className="text-sm font-semibold text-slate-900">Recording a capture</h2>
         <ol className="mt-2 list-decimal space-y-1.5 pl-5 text-[13px] leading-5 text-slate-700">
           <li>In Chrome or Edge, open the portal and press F12 (or Ctrl+Shift+I), then open the Network tab.</li>
-          <li>Tick “Preserve log” and click the Clear button so the list is empty.</li>
+          <li>Tick “Keep log” (“Preserve log” in some versions) and click the Clear button so the list is empty.</li>
           <li>Perform one workflow. Where you can type a value, use a made-up one such as ZZTEST.</li>
           <li>Click the download arrow (Export HAR). If a menu opens, choose the sanitized option.</li>
           <li>Send the file through your organization’s approved channel, with the test values you typed.</li>
@@ -208,6 +210,7 @@ interface BarProps extends FieldsProps {
   captureName: string;
   notes: HealthNote[];
   error: string | null;
+  matching: boolean;
   onAnalyze: () => void;
   onReset: () => void;
 }
@@ -235,7 +238,8 @@ export function CaptureBar(props: BarProps) {
           </div>
         </div>
         <WorkflowFields {...props} />
-        <Button type="submit" variant="primary">
+        {/* Disabled while a match is pending, so a second press does not start a second request. */}
+        <Button type="submit" variant="primary" disabled={props.matching}>
           Analyze
         </Button>
       </form>

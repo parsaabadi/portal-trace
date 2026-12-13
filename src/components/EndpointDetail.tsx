@@ -32,7 +32,7 @@ export function EndpointDetail({ endpoint, described, codeView, onCodeViewChange
   ].filter(Boolean);
 
   return (
-    <article ref={ref} className={`${cardClass} min-w-0 scroll-mt-4 divide-y divide-slate-200`}>
+    <article ref={ref} tabIndex={-1} className={`${cardClass} min-w-0 scroll-mt-4 divide-y divide-slate-200 outline-none`}>
       <header className="flex flex-col gap-2 p-5">
         <h3>
           <EndpointTitle endpoint={endpoint} className="text-sm font-semibold text-slate-900" />
@@ -160,8 +160,8 @@ function Section(props: { title: string; contentType?: string; hint?: string; ch
   return (
     <section className="p-5">
       <h4 className="mb-2 flex flex-wrap items-baseline gap-x-2 text-[13px] font-semibold text-slate-900">
-        {props.title}
-        {props.contentType && <span className="font-mono text-xs font-normal text-slate-600">{props.contentType}</span>}
+        {props.title}{" "}
+        {props.contentType && props.contentType !== "unknown" && <span className="font-mono text-xs font-normal text-slate-600">{props.contentType}</span>}
       </h4>
       {props.hint && <p className="mb-2 text-xs leading-5 text-slate-600">{props.hint}</p>}
       {props.children}

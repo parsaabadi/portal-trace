@@ -14,7 +14,7 @@ export function EndpointList({ endpoints, explanation, selectedId, onSelect }: P
   const likely = new Set(explanation?.candidates.map((c) => c.endpointId));
 
   return (
-    <ol className={`${cardClass} overflow-y-auto lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)]`}>
+    <ol className={`${cardClass} overflow-y-auto max-lg:max-h-[70vh] lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)]`}>
       {endpoints.map((endpoint, index) => {
         const selected = endpoint.id === selectedId;
         const failed = endpoint.statuses.every((status) => status === 0 || status >= 400);
@@ -37,8 +37,8 @@ export function EndpointList({ endpoints, explanation, selectedId, onSelect }: P
               <span className="w-4 shrink-0 text-right font-mono text-xs leading-5 text-slate-500 tabular-nums">{index + 1}</span>
               <span className="flex min-w-0 flex-1 flex-col gap-1">
                 <EndpointTitle endpoint={endpoint} className="text-[13px] text-slate-900" />
-                {/* One line that never wraps, so a row keeps its height when the name and chip arrive. */}
-                <span className="flex items-center gap-2 text-xs leading-5 text-slate-600">
+                {/* The chips move to a second line where they would otherwise squeeze the name out. */}
+                <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-5 text-slate-600">
                   <span className="truncate">{facts.join(" · ")}</span>
                   {likely.has(endpoint.id) && <Chip className="bg-accent text-white">Likely match</Chip>}
                   {endpoint.markersInRequest.length > 0 && <Chip className="bg-slate-200 text-slate-800">marker in request</Chip>}

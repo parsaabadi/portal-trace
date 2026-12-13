@@ -17,34 +17,52 @@ interface Props {
 }
 
 export function Recommendation({ match, analysis, onSelect }: Props) {
-  if (match.status === "idle") {
-    return <Status>Describe the workflow and press Analyze to match it to an endpoint. {LIST_ORDER}</Status>;
-  }
-  if (match.status === "loading") {
-    return (
-      <Status>
-        <span aria-hidden className="mr-2.5 inline-block size-1.5 animate-pulse rounded-full bg-accent align-middle" />
-        Matching endpoints to the workflow…
-      </Status>
-    );
-  }
-  if (match.status === "unavailable") {
-    return (
-      <Status>
-        <span className="font-medium text-slate-900">Workflow matching is unavailable.</span> {match.reason} {LIST_ORDER}
-      </Status>
-    );
-  }
+  const done = match.status === "done";
+  // One status element stays mounted through every state, so a screen reader hears the result when it arrives.
+  return (
+    <>
+      <p role="status" className={done ? "sr-only" : `${cardClass} px-5 py-3 text-[13px] leading-5 text-slate-600`}>
+        {match.status === "idle" && <>Describe the workflow and press Analyze to match it to an endpoint. {LIST_ORDER}</>}
+        {match.status === "loading" && (
+          <>
+            <span aria-hidden className="mr-2.5 inline-block size-1.5 rounded-full bg-accent align-middle motion-safe:animate-pulse" />
+            Matching endpoints to the workflow…
+          </>
+        )}
+        {match.status === "unavailable" && (
+          <>
+            <span className="font-medium text-slate-900">Workflow matching is unavailable.</span> {match.reason} {LIST_ORDER}
+          </>
+        )}
+        {done && announcement(match.explanation, analysis)}
+      </p>
+      {done && <Result explanation={match.explanation} analysis={analysis} onSelect={onSelect} />}
+    </>
+  );
+}
 
-  const { candidates, integrationNotes } = match.explanation;
+function heading(count: number): string {
+  return count === 0 ? "No matching call found" : count === 1 ? "Most likely call" : "Most likely calls";
+}
+
+function announcement({ candidates }: Explanation, analysis: Analysis): string {
+  const first = analysis.endpoints.find((e) => e.id === candidates[0]?.endpointId);
+  return first ? `${heading(candidates.length)}: ${first.method} ${first.path}` : heading(0);
+}
+
+function Result({ explanation, analysis, onSelect }: { explanation: Explanation } & Omit<Props, "match">) {
+  const { candidates, integrationNotes } = explanation;
   const total = analysis.endpoints.length;
   return (
     <section className={`${cardClass} divide-y divide-slate-200`}>
       <div className="p-5">
-        <h2 className="text-base font-semibold text-slate-900">
-          {candidates.length === 0 ? "No matching call found" : candidates.length === 1 ? "Most likely call" : "Most likely calls"}
-        </h2>
-        <ol className="mt-3 flex flex-col gap-3">
+        <h2 className="text-base font-semibold text-slate-900">{heading(candidates.length)}</h2>
+        {candidates.length === 0 && integrationNotes.length === 0 && (
+          <p className="mt-2 max-w-prose text-[13px] leading-5 text-slate-700">
+            None of the endpoints fits the workflow as described. {LIST_ORDER}
+          </p>
+        )}
+        <ol className="mt-3 flex flex-col gap-3 empty:hidden">
           {candidates.map((candidate, index) => {
             const endpoint = analysis.endpoints.find((e) => e.id === candidate.endpointId);
             if (!endpoint) return null;
@@ -83,13 +101,5 @@ export function Recommendation({ match, analysis, onSelect }: Props) {
         </div>
       )}
     </section>
-  );
-}
-
-function Status({ children }: { children: React.ReactNode }) {
-  return (
-    <p role="status" className={`${cardClass} px-5 py-3 text-[13px] leading-5 text-slate-600`}>
-      {children}
-    </p>
   );
 }

@@ -36,6 +36,8 @@ export function Workbench() {
   const [match, setMatch] = useState<MatchState>({ status: "idle" });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Coming back from a capture, focus goes to the file chooser. On first load it is left alone.
+  const [returned, setReturned] = useState(false);
   const pendingExplain = useRef<AbortController | null>(null);
   const latestLoad = useRef(0);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -127,6 +129,7 @@ export function Workbench() {
 
   function reset() {
     pendingExplain.current?.abort();
+    setReturned(true);
     setLoaded(null);
     setMatch({ status: "idle" });
     setError(null);
@@ -134,8 +137,11 @@ export function Workbench() {
 
   function select(id: string) {
     setSelectedId(id);
-    // Below the two-column layout the detail panel is under the list, out of view.
-    if (!window.matchMedia("(min-width: 1024px)").matches) detail.current?.scrollIntoView();
+    // Below the two-column layout the detail panel is under the list, out of view and many tab stops away.
+    if (!window.matchMedia("(min-width: 1024px)").matches) {
+      detail.current?.focus({ preventScroll: true });
+      detail.current?.scrollIntoView();
+    }
   }
 
   const fields = { workflow, markers, onWorkflowChange: setWorkflow, onMarkersChange: setMarkers };
@@ -146,6 +152,7 @@ export function Workbench() {
         {...fields}
         busy={busy}
         error={error}
+        focusChooser={returned}
         onFile={loadFile}
         onPaste={(text) => loadText(async () => text, "Pasted HAR")}
         onSample={(sample) => loadText(() => fetchText(sample.file), sample.label, sample)}
@@ -165,18 +172,19 @@ export function Workbench() {
         captureName={loaded.name}
         notes={analysis.health}
         error={error}
+        matching={match.status === "loading"}
         onAnalyze={() => run(loaded, workflow, markers)}
         onReset={reset}
       />
 
       <section className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 ref={heading} tabIndex={-1} className="text-base font-semibold text-slate-900 outline-none">
-            {analysis.endpoints.length === 1 ? "1 endpoint" : `${analysis.endpoints.length} endpoints`}
-            <span className="ml-2.5 text-[13px] font-normal text-slate-600">
+          <h1 ref={heading} tabIndex={-1} className="text-base font-semibold text-slate-900 outline-none">
+            {analysis.endpoints.length === 1 ? "1 endpoint" : `${analysis.endpoints.length} endpoints`}{" "}
+            <span className="ml-1.5 text-[13px] font-normal text-slate-600">
               {analysis.siteHost} · {analysis.totalEntries} requests captured
             </span>
-          </h2>
+          </h1>
           <div className="flex gap-2">
             <CopyButton label="Copy report" text={report} />
             <Button onClick={() => download("api-trace.md", report())}>Export Markdown</Button>

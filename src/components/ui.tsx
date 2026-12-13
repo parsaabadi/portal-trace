@@ -42,10 +42,13 @@ export function CopyButton({ text, label = "Copy" }: { text: () => string; label
     setTimeout(() => setFeedback(null), 1500);
   }
 
-  // Label and feedback share one grid cell, so the button keeps its width when the text changes.
+  // Label, feedback and the longest feedback text share one grid cell, so the button keeps its width when the text changes.
   return (
     <Button onClick={copy}>
       <span className="grid justify-items-center">
+        <span aria-hidden className="invisible col-start-1 row-start-1">
+          Blocked
+        </span>
         <span className={`col-start-1 row-start-1 ${feedback ? "invisible" : ""}`}>{label}</span>
         <span aria-live="polite" className="col-start-1 row-start-1">
           {feedback}
@@ -65,7 +68,7 @@ export function EndpointTitle({ endpoint, className = "" }: { endpoint: Endpoint
   const tone = method === "GET" ? "text-slate-500" : method === "DELETE" ? "text-red-700" : "text-slate-900";
   return (
     <span className={`flex items-start font-mono leading-5 ${className}`}>
-      <span className={`w-12 shrink-0 text-xs leading-5 font-semibold ${tone}`}>{method}</span>
+      <span className={`w-12 shrink-0 text-xs leading-5 font-semibold ${tone}`}>{method}</span>{" "}
       <span className="min-w-0 wrap-anywhere">
         {redirected && <span title="Redirected to this address; the address it was sent to is not in the capture">→ </span>}
         {path.split("/").map((segment, index) => (
