@@ -11,7 +11,7 @@ interface Props {
 
 export function EndpointList({ endpoints, explanation, selectedId, onSelect }: Props) {
   const names = new Map(explanation?.endpoints.map((e) => [e.endpointId, e.name]));
-  const recommended = new Set(explanation?.candidates.map((c) => c.endpointId));
+  const likely = new Set(explanation?.candidates.map((c) => c.endpointId));
 
   return (
     <ol className={`${cardClass} overflow-y-auto lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)]`}>
@@ -37,11 +37,11 @@ export function EndpointList({ endpoints, explanation, selectedId, onSelect }: P
               <span className="w-4 shrink-0 text-right font-mono text-xs leading-5 text-slate-500 tabular-nums">{index + 1}</span>
               <span className="flex min-w-0 flex-1 flex-col gap-1">
                 <EndpointTitle endpoint={endpoint} className="text-[13px] text-slate-900" />
-                {/* One line that never wraps, so a row keeps its height when the AI name and chip arrive. */}
+                {/* One line that never wraps, so a row keeps its height when the name and chip arrive. */}
                 <span className="flex items-center gap-2 text-xs leading-5 text-slate-600">
                   <span className="truncate">{facts.join(" · ")}</span>
-                  {recommended.has(endpoint.id) && <Chip className="bg-accent text-white">Recommended</Chip>}
-                  {endpoint.markersInRequest.length > 0 && <Chip className="bg-slate-200 text-slate-800">marker sent</Chip>}
+                  {likely.has(endpoint.id) && <Chip className="bg-accent text-white">Likely match</Chip>}
+                  {endpoint.markersInRequest.length > 0 && <Chip className="bg-slate-200 text-slate-800">marker in request</Chip>}
                   {endpoint.markersInRequest.length === 0 && endpoint.markersInResponse.length > 0 && (
                     <Chip className="bg-slate-100 text-slate-700">marker in response</Chip>
                   )}

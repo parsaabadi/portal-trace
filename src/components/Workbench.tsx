@@ -2,14 +2,18 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Analysis, analyze } from "@/lib/analyze";
-import { explanationSchema, toCatalog } from "@/lib/catalog";
+import { MAX_WORKFLOW_CHARS, explanationSchema, toCatalog } from "@/lib/catalog";
 import { Har, HarParseError, parseHar } from "@/lib/har";
 import { toMarkdown } from "@/lib/markdown";
 import { CaptureBar, CaptureStart, Sample } from "./CaptureInput";
 import { CodeView, EndpointDetail } from "./EndpointDetail";
 import { EndpointList } from "./EndpointList";
-import { AiState, Recommendation } from "./Recommendation";
+import { MatchState, Recommendation } from "./Recommendation";
 import { Button, CopyButton } from "./ui";
+
+// A larger file does not fit in one JavaScript string, so the browser cannot read it.
+const MAX_FILE_BYTES = 500_000_000;
+const REQUEST_FAILED = "The request failed.";
 
 interface Capture {
   har: Har;
@@ -26,9 +30,10 @@ export function Workbench() {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [workflow, setWorkflow] = useState("");
   const [markers, setMarkers] = useState("");
-  const [selectedId, setSelectedId] = useState("e1");
-  const [codeView, setCodeView] = useState<CodeView>({ language: "fetch", values: "example" });
-  const [ai, setAi] = useState<AiState>({ status: "idle" });
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  // Captured values are shown only when asked for.
+  const [codeView, setCodeView] = useState<CodeView>({ language: "fetch", values: "template" });
+  const [match, setMatch] = useState<MatchState>({ status: "idle" });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const pendingExplain = useRef<AbortController | null>(null);
@@ -59,37 +64,44 @@ export function Workbench() {
       return;
     }
     setLoaded({ ...capture, analysis, workflow: workflowText.trim() });
-    setSelectedId("e1");
+    setSelectedId(null);
     void requestExplanation(analysis, workflowText.trim());
   }
 
   async function requestExplanation(analysis: Analysis, workflowText: string) {
     pendingExplain.current?.abort();
     if (!workflowText) {
-      setAi({ status: "idle" });
+      setMatch({ status: "idle" });
       return;
     }
     const controller = new AbortController();
     pendingExplain.current = controller;
-    setAi({ status: "loading" });
+    setMatch({ status: "loading" });
     try {
-      // The only request that carries anything derived from the capture:
-      // the workflow text and the catalog, a value-free summary of each endpoint.
+      // The only request that carries anything derived from the capture.
       const response = await fetch("/api/explain", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ workflow: workflowText.slice(0, 500), catalog: toCatalog(analysis) }),
+        body: JSON.stringify({ workflow: workflowText.slice(0, MAX_WORKFLOW_CHARS), catalog: toCatalog(analysis) }),
         signal: controller.signal,
       });
       const body = await response.json();
       const explanation = explanationSchema.safeParse(body);
-      if (response.ok && explanation.success) setAi({ status: "done", explanation: explanation.data });
-      else setAi({ status: "unavailable", message: typeof body?.error === "string" ? body.error : AI_FAILED });
+      if (response.ok && explanation.success) setMatch({ status: "done", explanation: explanation.data });
+      else setMatch({ status: "unavailable", reason: typeof body?.error === "string" ? body.error : REQUEST_FAILED });
     } catch (cause) {
       if (controller.signal.aborted) return;
-      setAi({ status: "unavailable", message: AI_FAILED });
+      setMatch({ status: "unavailable", reason: REQUEST_FAILED });
       console.error(cause);
     }
+  }
+
+  function loadFile(file: File) {
+    if (file.size > MAX_FILE_BYTES) {
+      setError("This file is over 500 MB, too large to read in the browser. Clear the Network log and record one workflow.");
+      return;
+    }
+    void loadText(() => file.text(), file.name);
   }
 
   async function loadText(readText: () => Promise<string>, name: string, sample?: Sample) {
@@ -116,7 +128,7 @@ export function Workbench() {
   function reset() {
     pendingExplain.current?.abort();
     setLoaded(null);
-    setAi({ status: "idle" });
+    setMatch({ status: "idle" });
     setError(null);
   }
 
@@ -134,7 +146,7 @@ export function Workbench() {
         {...fields}
         busy={busy}
         error={error}
-        onFile={(file) => loadText(() => file.text(), file.name)}
+        onFile={loadFile}
         onPaste={(text) => loadText(async () => text, "Pasted HAR")}
         onSample={(sample) => loadText(() => fetchText(sample.file), sample.label, sample)}
       />
@@ -142,7 +154,7 @@ export function Workbench() {
   }
 
   const { analysis } = loaded;
-  const explanation = ai.status === "done" ? ai.explanation : undefined;
+  const explanation = match.status === "done" ? match.explanation : undefined;
   const selected = analysis.endpoints.find((e) => e.id === selectedId) ?? analysis.endpoints[0];
   const report = () => toMarkdown(analysis, loaded.workflow, explanation);
 
@@ -170,13 +182,13 @@ export function Workbench() {
             <Button onClick={() => download("api-trace.md", report())}>Export Markdown</Button>
           </div>
         </div>
-        {/* The recommendation sits beside the list, so the list does not move when the AI answer
-            arrives. In one column the answer comes first, then the list, then the detail. */}
+        {/* The recommendation sits beside the list, so the list does not move when it arrives.
+            In one column the recommendation comes first, then the list, then the detail. */}
         <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
           <EndpointList endpoints={analysis.endpoints} explanation={explanation} selectedId={selected.id} onSelect={select} />
           <div className="flex min-w-0 flex-col gap-4 max-lg:contents">
             <div className="min-w-0 max-lg:order-first">
-              <Recommendation ai={ai} analysis={analysis} onSelect={select} />
+              <Recommendation match={match} analysis={analysis} onSelect={select} />
             </div>
             <EndpointDetail
               ref={detail}
@@ -191,8 +203,6 @@ export function Workbench() {
     </>
   );
 }
-
-const AI_FAILED = "The AI request failed.";
 
 async function fetchText(url: string): Promise<string> {
   const response = await fetch(url);

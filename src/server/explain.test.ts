@@ -36,7 +36,7 @@ describe("explain", () => {
     expect(sent.store).toBe(false);
   });
 
-  it("drops endpoints the model invented and keeps at most three candidates", async () => {
+  it("drops endpoints the model invented and keeps at most three candidates and three notes", async () => {
     const candidate = (endpointId: string) => ({ endpointId, confidence: "high" as const, reasoning: "r" });
     const { client } = fakeClient({
       candidates: [candidate("e1"), candidate("e999"), candidate("e2"), candidate("e3"), candidate("e4")],
@@ -44,11 +44,12 @@ describe("explain", () => {
         { endpointId: "e1", name: "Create appointment", purpose: "p" },
         { endpointId: "made-up", name: "x", purpose: "p" },
       ],
-      integrationNotes: ["note"],
+      integrationNotes: ["a", "b", "c", "d"],
     });
     const explanation = await explain(client, request, "test-model");
     expect(explanation.candidates.map((c) => c.endpointId)).toEqual(["e1", "e2", "e3"]);
     expect(explanation.endpoints.map((e) => e.endpointId)).toEqual(["e1"]);
+    expect(explanation.integrationNotes).toEqual(["a", "b", "c"]);
   });
 
   it("fails loudly when the model returns no structured output", async () => {

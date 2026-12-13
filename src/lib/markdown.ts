@@ -5,14 +5,14 @@ import { toCurl } from "./snippet";
 
 /**
  * A report for an integration ticket, built from shapes and templates only.
- * It contains no captured values; the host, paths and field names are kept.
+ * Field values are left out; the host, paths, operation names and field names are kept.
  */
 export function toMarkdown(analysis: Analysis, workflow: string, explanation?: Explanation): string {
   const described = new Map(explanation?.endpoints.map((e) => [e.endpointId, e]));
   const lines = [`# API trace: ${workflow || "unnamed workflow"}`, "", `Portal host: \`${analysis.siteHost}\``, ""];
 
   if (explanation && explanation.candidates.length > 0) {
-    lines.push("## Most likely calls", "");
+    lines.push(explanation.candidates.length === 1 ? "## Most likely call" : "## Most likely calls", "");
     for (const candidate of explanation.candidates) {
       const endpoint = analysis.endpoints.find((e) => e.id === candidate.endpointId);
       if (!endpoint) continue;

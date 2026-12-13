@@ -6,8 +6,8 @@
 }
 
 @theme {
-  /* The one accent. Used only for links, the selected endpoint and the
-     recommended call. Everything else is neutral, amber (warning) or red (failure). */
+  /* The one accent: links, focus, the selected endpoint and the most likely call.
+     Everything else is neutral, amber (warning) or red (failure). */
   --color-accent: #0f766e;
   --color-accent-soft: #f0fdfa;
   /* Input borders: the lightest slate that still has 3:1 contrast against white. */

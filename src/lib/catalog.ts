@@ -50,7 +50,7 @@ export const explanationSchema = z.object({
     .describe("A short name and one-sentence purpose for every endpoint in the catalog."),
   integrationNotes: z
     .array(z.string())
-    .describe("Practical notes for automating the workflow: required inputs, call order, things to verify."),
+    .describe("Up to 3 notes for automating the workflow that the endpoint details do not already show. Empty if none."),
 });
 export type Explanation = z.infer<typeof explanationSchema>;
 

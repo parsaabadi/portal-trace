@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
+import { MAX_CATALOG_ENDPOINTS, MAX_WORKFLOW_CHARS } from "@/lib/catalog";
 import type { HealthNote } from "@/lib/health";
 import { HealthNotes } from "./HealthNotes";
 import { Button, cardClass, focusRing, inputClass } from "./ui";
@@ -33,16 +34,14 @@ const SAMPLES: Sample[] = [
   },
 ];
 
-// What leaves the browser, stated next to the field whose text is sent. Keep it
-// in step with toCatalog in lib/catalog.ts, which builds the summary described here.
-function aiDisclosure(trigger: string): string {
-  return (
-    `With a workflow filled in, ${trigger} sends the workflow text and a summary of each endpoint through this app’s server to ` +
-    "OpenAI: method, path, operation name, field names and types, and capture facts such as status codes and call counts. " +
-    "Request and response values are not sent, and markers are matched in this browser. Paths and field names are sent as " +
-    "captured, except parts that look like IDs or data."
-  );
-}
+// What leaves the browser. Keep both in step with toCatalog in lib/catalog.ts, which builds the summary.
+const SENT_IN_FULL =
+  `With a workflow entered, loading a capture sends it, with a summary of up to ${MAX_CATALOG_ENDPOINTS} endpoints, through this ` +
+  "app’s server to OpenAI. The summary holds method, path, operation name, field names and types, content types, status codes, " +
+  "call counts and whether a marker appeared. Field values, headers and the markers themselves stay in this browser. Paths and " +
+  "field names are sent as captured, except parts that look like IDs or data.";
+const SENT_IN_BRIEF =
+  "With a workflow entered, Analyze sends it and a structural summary of the endpoints to OpenAI. Field values and headers are not sent.";
 
 const linkClass = `rounded text-left text-[13px] text-accent underline-offset-2 hover:underline ${focusRing}`;
 const errorClass = "rounded-md border border-red-200 bg-red-50 px-3 py-2 text-[13px] text-red-800";
@@ -87,8 +86,8 @@ export function CaptureStart(props: StartProps) {
       <div>
         <h1 className="text-xl font-semibold tracking-tight text-slate-900">Find the API call behind a portal workflow</h1>
         <p className="mt-2 text-sm leading-6 text-slate-600">
-          Load a network capture (HAR) recorded on the customer’s machine. Portal Trace lists the portal’s internal endpoints, ranks
-          them against the workflow, and writes the request code.
+          Load a network capture (HAR) recorded on the customer’s machine. Portal Trace lists the portal’s internal endpoints, picks
+          the call most likely behind the workflow, and writes the request code.
         </p>
       </div>
 
@@ -177,25 +176,21 @@ export function CaptureStart(props: StartProps) {
           <div className="grid gap-4 sm:grid-cols-2">
             <WorkflowFields {...props} />
           </div>
-          <p className="text-xs leading-5 text-slate-600">
-            Both are optional and can be added after loading. {aiDisclosure("loading a capture")}
-          </p>
+          <p className="text-xs leading-5 text-slate-600">Both are optional and can be added after loading. {SENT_IN_FULL}</p>
         </div>
       </section>
 
-      <section className="px-1">
-        <h2 className="text-sm font-semibold text-slate-900">Recording a capture on a locked-down machine</h2>
+      <section>
+        <h2 className="text-sm font-semibold text-slate-900">Recording a capture</h2>
         <ol className="mt-2 list-decimal space-y-1.5 pl-5 text-[13px] leading-5 text-slate-700">
           <li>In Chrome or Edge, open the portal and press F12 (or Ctrl+Shift+I), then open the Network tab.</li>
           <li>Tick “Preserve log” and click the Clear button so the list is empty.</li>
           <li>Perform one workflow. Where you can type a value, use a made-up one such as ZZTEST.</li>
-          <li>Click the download arrow and choose “Export HAR (sanitized)”.</li>
+          <li>Click the download arrow (Export HAR). If a menu opens, choose the sanitized option.</li>
           <li>Send the file through your organization’s approved channel, with the test values you typed.</li>
         </ol>
         <p className="mt-2 text-xs leading-5 text-slate-600">
-          Nothing is installed. If F12 does nothing, developer tools are disabled by policy and IT must allow them for the portal’s
-          address. A sanitized export removes cookies and authorization headers, but it can still contain patient data from the
-          screens that were visited.
+          The version of these steps to send to a customer is <span className="font-mono">docs/capture-guide.md</span>.
         </p>
       </section>
     </div>
@@ -242,7 +237,7 @@ export function CaptureBar(props: BarProps) {
           {props.error}
         </p>
       )}
-      <p className="mt-3 text-xs leading-5 text-slate-600">{aiDisclosure("Analyze")}</p>
+      <p className="mt-3 text-xs leading-5 text-slate-600">{SENT_IN_BRIEF}</p>
       {props.notes.length > 0 && (
         <div className="mt-4 border-t border-slate-200 pt-4">
           <HealthNotes notes={props.notes} />
@@ -260,13 +255,13 @@ function WorkflowFields(props: FieldsProps) {
         <input
           className={inputClass}
           placeholder="Book an appointment for a patient"
-          maxLength={500}
+          maxLength={MAX_WORKFLOW_CHARS}
           value={props.workflow}
           onChange={(event) => props.onWorkflowChange(event.target.value)}
         />
       </label>
       <label className="flex min-w-0 flex-col gap-1.5">
-        <span className="text-xs font-medium text-slate-600">Marker values typed during it</span>
+        <span className="text-xs font-medium text-slate-600">Test values typed during it (markers)</span>
         <input
           className={inputClass}
           placeholder="ZZTEST, 555-0142"

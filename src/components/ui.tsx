@@ -3,9 +3,6 @@
 import { Fragment, useState } from "react";
 import type { Endpoint } from "@/lib/analyze";
 
-// Shared controls, so every button and input has the same height, radius,
-// hover transition and keyboard focus ring.
-
 export const focusRing = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
 
 export const cardClass = "rounded-lg border border-slate-200 bg-white";

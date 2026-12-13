@@ -112,7 +112,7 @@ export function EndpointDetail({ endpoint, described, codeView, onCodeViewChange
           <Toggle
             label="Values"
             value={codeView.values}
-            options={["example", "template"]}
+            options={["template", "example"]}
             onChange={(values) => onCodeViewChange({ ...codeView, values })}
           />
           <span className="ml-auto">
@@ -122,8 +122,8 @@ export function EndpointDetail({ endpoint, described, codeView, onCodeViewChange
         <Code text={snippet} />
         <p className="mt-2 max-w-prose text-xs leading-5 text-slate-600">
           {codeView.values === "example"
-            ? "Captured values. Credentials are masked by name and pattern, which is best-effort, and the rest may include patient data. Keep this on screen."
-            : "Values are replaced by typed placeholders. The host, path, operation name and field names are kept as captured, so read them before sharing."}
+            ? "Values as captured. Credentials are masked by name and pattern, which can miss some, and the rest may include patient data. Do not paste this into tickets or chat."
+            : "Values are replaced by placeholders. The host, path, operation name, and header and field names are kept as captured, so read them before sharing."}
         </p>
       </Section>
     </article>

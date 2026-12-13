@@ -1,6 +1,6 @@
 import type { HealthNote } from "@/lib/health";
 
-const MARKER: Record<HealthNote["level"], string> = {
+const DOT: Record<HealthNote["level"], string> = {
   error: "bg-red-600",
   warning: "bg-amber-500",
   info: "bg-slate-300",
@@ -12,13 +12,13 @@ const TEXT: Record<HealthNote["level"], string> = {
   info: "text-slate-600",
 };
 
-/** Problems with the capture itself, as quiet lines: warnings first, background notes muted. */
+/** Notes about the capture itself, not about any one endpoint. */
 export function HealthNotes({ notes }: { notes: HealthNote[] }) {
   return (
     <ul aria-label="Capture health" className="flex flex-col gap-1.5">
       {notes.map((note, index) => (
         <li key={index} className={`flex gap-2.5 text-[13px] leading-5 ${TEXT[note.level]}`}>
-          <span aria-hidden className={`mt-[7px] size-1.5 shrink-0 rounded-full ${MARKER[note.level]}`} />
+          <span aria-hidden className={`mt-[7px] size-1.5 shrink-0 rounded-full ${DOT[note.level]}`} />
           <span>
             {note.level !== "info" && <span className="sr-only">{note.level === "error" ? "Problem: " : "Warning: "}</span>}
             {note.message}
