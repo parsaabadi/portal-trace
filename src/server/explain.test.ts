@@ -112,7 +112,17 @@ describe("POST /api/explain", () => {
     expect((await post(JSON.stringify({ ...request, catalog: Array(41).fill(request.catalog[0]) }))).status).toBe(400);
     // A body longer than the length it declares is still measured.
     expect((await post("x".repeat(300_001), { "Content-Type": "application/json", "Content-Length": "10" })).status).toBe(413);
+    // The limit itself is allowed: 300,000 bytes get as far as being parsed.
+    expect((await post("x".repeat(300_000))).status).toBe(400);
     expect(modelCall).not.toHaveBeenCalled();
+  });
+
+  it("uses the model named in OPENAI_MODEL", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "test-key");
+    vi.stubEnv("OPENAI_MODEL", "another-model");
+    modelCall.mockResolvedValue({ output_parsed: empty });
+    expect((await post(JSON.stringify(request))).status).toBe(200);
+    expect(modelCall.mock.calls[0][0].model).toBe("another-model");
   });
 
   it("accepts only application/json, which another site cannot send without a preflight", async () => {
@@ -123,6 +133,7 @@ describe("POST /api/explain", () => {
     expect((await post(body, {})).status).toBe(415);
     expect(modelCall).not.toHaveBeenCalled();
     expect((await post(body, { "Content-Type": "application/json; charset=utf-8" })).status).toBe(200);
+    expect((await post(body, { "Content-Type": "Application/JSON" })).status).toBe(200);
   });
 
   it("answers only to its own host names, so a rebound domain cannot post to it", async () => {
@@ -139,6 +150,12 @@ describe("POST /api/explain", () => {
     vi.stubEnv("ALLOWED_HOSTS", "trace.internal.example");
     expect((await from("trace.internal.example:8443")).status).toBe(200);
     expect((await from("127.0.0.1:3000")).status).toBe(403);
+    // The whole name must match: a name that only ends with an allowed one is another host.
+    expect((await from("eviltrace.internal.example")).status).toBe(403);
+
+    // Names are compared without case, and spaces around the commas are ignored.
+    vi.stubEnv("ALLOWED_HOSTS", "a.example, Trace.Internal.Example");
+    expect((await from("trace.internal.example")).status).toBe(200);
 
     // A trailing comma must not allow a Host header that cannot be parsed, which reads as an empty name.
     vi.stubEnv("ALLOWED_HOSTS", "trace.internal.example, ");

@@ -3,7 +3,7 @@ import { templatePath } from "./endpoints";
 import { isSameSite, selectApiCalls } from "./filter";
 import { HarParseError, parseHar, parseRequestBody, responseText } from "./har";
 import { MASK, maskJson, maskUrl, maskValue } from "./mask";
-import { detectFormat, fieldsShape, formatShape, inferShape, mergeShapes } from "./shape";
+import { detectFormat, fieldName, fieldsShape, formatShape, inferShape, mergeShapes } from "./shape";
 import { isBrowserHeader, toCurl, toFetch } from "./snippet";
 import { entry, har } from "./testing";
 
@@ -183,6 +183,7 @@ describe("templatePath", () => {
     expect(templatePath("/patients/by-ssn/123-45-6789/notes")).toBe("/patients/by-ssn/{value}/notes");
     expect(templatePath("/patients/jane.doe@example.com")).toBe("/patients/{value}");
     expect(templatePath("/search/Smith%20John")).toBe("/search/{value}");
+    expect(templatePath("/wards/b204/beds")).toBe("/wards/{value}/beds");
   });
 
   it("drops path parameters such as a session ID", () => {
@@ -213,6 +214,13 @@ describe("shapes", () => {
     const shape = fieldsShape(names.map((name) => ({ name, value: "x" })));
     expect(shape.kind === "object" && Object.keys(shape.fields)).toEqual(names);
     expect(formatShape(fieldsShape([{ name: "JaneDoe1980-02-03", value: "x" }, { name: "visit$10432", value: "x" }]))).toBe('{\n  "{key}": string\n}');
+  });
+
+  it("draws the line between a name and data at three digits, a space, or 65 characters", () => {
+    expect(fieldName("room10")).toBe("room10");
+    expect(fieldName("$filter")).toBe("$filter");
+    expect(fieldName("a".repeat(64))).toBe("a".repeat(64));
+    for (const data of ["room101", "Jane Doe", "a".repeat(65)]) expect(fieldName(data), data).toBe("{key}");
   });
 
   it("detects formats on short strings only", () => {
@@ -255,16 +263,20 @@ describe("masking", () => {
   });
 
   it("covers common credential names without masking ordinary clinical fields", () => {
-    for (const name of ["Authorization", "X-Auth", "PHPSESSID", "X-Session", "sid", "otp", "SAMLResponse", "access_key", "apiKey", "client_secret"]) {
+    const credentials = ["Authorization", "X-Auth", "auth", "bearer", "jwt", "X-Signature", "cookie", "pwd", "_csrf", "_xsrf"];
+    const sessions = ["PHPSESSID", "sessid_v2", "X-Session", "sid", "otp", "SAMLResponse", "access_key", "apiKey", "client_secret"];
+    for (const name of [...credentials, ...sessions]) {
       expect(maskValue(name, "v"), name).toBe(MASK);
     }
-    for (const name of ["author", "assessment", "zipCode", "Disable-WWW-Authenticate", "keyword"]) {
+    for (const name of ["author", "assessment", "zipCode", "Disable-WWW-Authenticate", "keyword", "resident"]) {
       expect(maskValue(name, "v"), name).toBe("v");
     }
   });
 
   it("masks query parameters and URL credentials", () => {
     expect(maskUrl(new URL("https://user:pw@a.example/x?access_token=abc&q=flu"))).toBe(`https://a.example/x?access_token=${MASK}&q=flu`);
+    // A token is masked by its pattern when the parameter's name says nothing.
+    expect(maskUrl(new URL("https://a.example/x?t=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig"))).toBe(`https://a.example/x?t=${MASK}`);
     expect(maskUrl(new URL("https://a.example/verify/eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig/done"))).toBe(`https://a.example/verify/${MASK}/done`);
     expect(maskUrl(new URL("https://a.example/app/login.do;jsessionid=0A1B2C3D4E5F?x=1"))).toBe(`https://a.example/app/login.do;jsessionid=${MASK}?x=1`);
     expect(maskUrl(new URL("https://a.example/callback#access_token=abc123"))).toBe("https://a.example/callback");
@@ -298,6 +310,13 @@ describe("snippets", () => {
     expect(curl).toContain(`--data-urlencode 'note=v'\\''; touch /tmp/pwned #'`);
   });
 
+  it("quotes multipart fields and JSON bodies too", () => {
+    const send = (body: Parameters<typeof toCurl>[0]["body"]) => toCurl({ method: "POST", url: "https://a.example/x", headers: [], body });
+    const multipart = send({ kind: "form", fields: [{ name: "note", value: "v'; touch /tmp/pwned #" }], multipart: true });
+    expect(multipart).toContain(`--form-string 'note=v'\\''; touch /tmp/pwned #'`);
+    expect(send({ kind: "json", value: { note: "it's; touch /tmp/pwned #" } })).toContain(`--data-raw '{"note":"it'\\''s; touch /tmp/pwned #"}'`);
+  });
+
   it("removes control characters, which a terminal takes as key presses", () => {
     const interrupt = "\x03";
     const curl = toCurl({
@@ -311,6 +330,15 @@ describe("snippets", () => {
 
     const entries = [{ request: { method: "GET", url: "https://a.example/x", headers: [{ name: "X-Note", value: `a${interrupt}\x1b[2Jb` }] }, response: { status: 200 } }];
     expect(parseHar(JSON.stringify({ log: { entries } })).log.entries[0].request.headers[0].value).toBe("a [2Jb");
+  });
+
+  it("removes every control character, each time it occurs", () => {
+    const text = "a\x00b\x03c\x03d\rE\x0bF\x0cG\x1b[2Jh\x7fi";
+    expect(toCurl({ method: "POST", url: "https://a.example/x", headers: [], body: { kind: "text", text } })).toContain("--data-raw 'abcdEFG[2Jhi'");
+
+    // A header value is one line, so line breaks go as well.
+    const entries = [{ request: { method: "GET", url: "https://a.example/x", headers: [{ name: "X-Note", value: "a\x00b\nc\rd\x7fe" }] }, response: { status: 200 } }];
+    expect(parseHar(JSON.stringify({ log: { entries } })).log.entries[0].request.headers[0].value).toBe("a b c d e");
   });
 
   it("encodes form field names for curl, which encodes only the values", () => {

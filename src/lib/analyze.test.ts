@@ -190,6 +190,54 @@ describe("privacy: hostile or unusual captures", () => {
     expect(leaving).toContain("page");
   });
 
+  it("keeps a marker out of the names of request fields, query parameters and credentials", () => {
+    const leaving = (capture: ReturnType<typeof har>) => {
+      const analysis = analyze(capture, [MARKER]);
+      return JSON.stringify(toCatalog(analysis)) + toMarkdown(analysis, "wf") + JSON.stringify(analysis.endpoints.map((e) => [e.auth, e.prerequisites]));
+    };
+    expect(leaving(har(entry(`${site}/api/x?${MARKER}_id=1&${MARKER}_token=abc&page=2`)))).not.toContain(MARKER);
+    expect(leaving(har(entry(`${site}/api/x`, { method: "POST", json: { [`${MARKER}_ref`]: PATIENT_UUID, [`${MARKER}_field`]: "v" } })))).not.toContain(MARKER);
+    expect(leaving(har(entry(`${site}/save.php`, { method: "POST", type: "document", form: { [`${MARKER}_csrf`]: "abc", [`${MARKER}_field`]: "v" } })))).not.toContain(MARKER);
+
+    const [endpoint] = analyze(har(entry(`${site}/api/x`, { requestHeaders: { [`X-CSRF-${MARKER}`]: "abc" } })), [MARKER]).endpoints;
+    expect(endpoint.auth.map((a) => a.detail)).toContain("CSRF token in header {key}");
+  });
+
+  it("keeps an extreme capture within what the route accepts", () => {
+    const wide = Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`field_${"x".repeat(i % 7)}_${i % 100}`, "v"]));
+    const capture = har(
+      entry(`${site}/${"abcdefghi/".repeat(66)}x?${new URLSearchParams(wide)}`, { response: wide }),
+      ...Array.from({ length: 11 }, (_, i) => entry(`${site}/api/x`, { status: 200 + i, response: {} })),
+      entry(`${site}/rpc`, { method: "POST", json: { action: "a".repeat(200) } }),
+    );
+    const catalog = toCatalog(analyze(capture));
+    expect(explainRequestSchema.safeParse({ workflow: "x", catalog }).success).toBe(true);
+    const long = catalog.find((e) => e.path.startsWith("/abcdefghi"));
+    expect([long?.path.length, long?.query?.length, long?.response?.length]).toEqual([500, 1500, 1500]);
+    expect(catalog.find((e) => e.path === "/api/x")?.statuses).toHaveLength(10);
+    expect(catalog.find((e) => e.path === "/rpc")?.operation).toBeUndefined();
+  });
+
+  it("is refused by the route's schema when anything is over its limits", () => {
+    const [valid] = toCatalog(analyze(bookingCapture(), [MARKER]));
+    const accepts = (patch: Record<string, unknown>, workflow = "x") => explainRequestSchema.safeParse({ workflow, catalog: [{ ...valid, ...patch }] }).success;
+    expect(accepts({})).toBe(true);
+    const over = [
+      { id: "e".repeat(11) },
+      { method: "M".repeat(11) },
+      { path: "/".padEnd(501, "a") },
+      { operation: "o".repeat(121) },
+      { kind: "other" },
+      { statuses: Array<number>(11).fill(200) },
+      { query: "q".repeat(1501) },
+      { requestBody: "q".repeat(1501) },
+      { responseType: "t".repeat(101) },
+      { response: "q".repeat(1501) },
+    ];
+    for (const patch of over) expect(accepts(patch), Object.keys(patch)[0]).toBe(false);
+    expect(accepts({}, "   ")).toBe(false);
+  });
+
   it("keeps data out of the names in the authentication details", () => {
     const cookie = "CognitoIdentityServiceProvider.4a1b.jane.doe@clinic.org.idToken=abc; PHPSESSID=1; [click](https://evil.example)=1";
     const [endpoint] = analyze(har(entry(`${site}/api/items`, { requestHeaders: { Cookie: cookie } }))).endpoints;
@@ -206,6 +254,12 @@ describe("privacy: hostile or unusual captures", () => {
       "No Cookie or Authorization header in this capture, as in a sanitized export, which removes both. The call probably needs a session cookie or an Authorization token.",
       "Query parameter api_key looks like a credential",
     ]);
+    expect(endpoint.auth.map((a) => a.kind)).toEqual(["stripped", "api-key"]);
+
+    // A token is recognized by its pattern under any name. A CSRF token is not a credential, and has its own note.
+    const details = (query: string) => analyze(har(entry(`${site}/api/x?${query}`))).endpoints[0].auth.map((a) => a.detail);
+    expect(details("t=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig")).toContain("Query parameter t looks like a credential");
+    expect(details("csrf_token=abc123").filter((detail) => detail.includes("looks like a credential"))).toEqual([]);
   });
 
   it("reports an overlong media type as unknown, so the route still accepts the request", () => {
@@ -248,14 +302,31 @@ describe("values seen in earlier responses", () => {
   it("lists a record ID that no captured response supplied, without naming a source", () => {
     const capture = har(entry(`${site}/api/visits`, { method: "POST", json: { patient: PATIENT_UUID } }));
     expect(prerequisitesOf(capture, "/api/visits")).toEqual(["body patient <- nowhere"]);
+    // The example view shows the start of the value, not all of it.
+    expect(analyze(capture).endpoints[0].prerequisites[0].preview).toBe(`${PATIENT_UUID.slice(0, 16)}…`);
+  });
+
+  it("takes sources from the text responses of earlier calls, and names them by their templated path", () => {
+    const use = (extra: object) => entry(`${site}/api/use`, { method: "POST", json: { visit: "enc-48213-x", ...extra } });
+    const record = har(entry(`${site}/api/patients/10432`, { response: { visit: "enc-48213-x" } }), use({}));
+    expect(prerequisitesOf(record, "/api/use")).toEqual(["body visit <- /api/patients/{id}"]);
+
+    const searched = har(entry(`${site}/api/search/${MARKER}`, { response: { visit: "enc-48213-x" } }), use({}));
+    expect(analyze(searched, [MARKER]).endpoints.find((e) => e.path === "/api/use")?.prerequisites[0].firstSeenIn?.path).toBe("/api/search/{value}");
+
+    // Not sources: a binary file, and the call's own response.
+    const binary = har(entry(`${site}/static/data.bin`, { responseType: "application/octet-stream", response: "x enc-48213-x y" }), use({}));
+    expect(prerequisitesOf(binary, "/api/use")).toEqual([]);
+    const echoed = har(entry(`${site}/api/x`, { method: "POST", json: { ref: "tkt-12345678" }, response: { ref: "tkt-12345678" } }));
+    expect(prerequisitesOf(echoed, "/api/x")).toEqual([]);
   });
 
   it("matches whole tokens in earlier responses only", () => {
     const capture = har(
-      entry(`${site}/api/list`, { response: { ids: [10432, 995511], ref: "A10777Z", word: "scheduled", code: "enc-48213-x" } }),
+      entry(`${site}/api/list`, { response: { ids: [10432, 995511], year: 2026, ref: "A10777Z", word: "scheduled", code: "enc-48213-x" } }),
       entry(`${site}/api/use`, {
         method: "POST",
-        json: { id: 10432, short: 9955, inside: "10777", word: "scheduled", code: "enc-48213-x", later: "tok-77120-q" },
+        json: { id: 10432, year: 2026, short: 9955, inside: "10777", word: "scheduled", code: "enc-48213-x", later: "tok-77120-q" },
       }),
       entry(`${site}/api/after`, { response: { issued: "tok-77120-q" } }),
     );
@@ -273,12 +344,15 @@ describe("values seen in earlier responses", () => {
     expect(analyze(capture).endpoints.find((e) => e.path === "/api/next")?.prerequisites).toEqual([
       { usedIn: "body credentials.ref", preview: "<REDACTED>", firstSeenIn: { method: "GET", path: "/api/start" } },
     ]);
+
+    const listed = har(entry(`${site}/api/start`, { response: { ref: "tkt-12345678" } }), entry(`${site}/api/next`, { method: "POST", json: { tokens: ["tkt-12345678"] } }));
+    expect(analyze(listed).endpoints.find((e) => e.path === "/api/next")?.prerequisites.map((p) => p.preview)).toEqual(["<REDACTED>"]);
   });
 
   it("finds a token whose slash PHP escaped in a JSON response", () => {
     const capture = har(
-      entry(`${site}/api/session.php`, { responseType: "application/json", response: '{"csrf":"Kx9\\/abc+def12345=="}' }),
-      entry(`${site}/api/save.php`, { method: "POST", requestHeaders: { "X-CSRF-Token": "Kx9/abc+def12345==" }, json: { note: "x" } }),
+      entry(`${site}/api/session.php`, { responseType: "application/json", response: '{"csrf":"Kx9\\/abc\\/def12345=="}' }),
+      entry(`${site}/api/save.php`, { method: "POST", requestHeaders: { "X-CSRF-Token": "Kx9/abc/def12345==" }, json: { note: "x" } }),
     );
     expect(prerequisitesOf(capture, "/api/save.php")).toEqual(["header X-CSRF-Token <- /api/session.php"]);
   });
@@ -393,6 +467,24 @@ describe("analyze: endpoint details", () => {
     expect(rejected.example.body).toEqual({ kind: "json", value: { reason: "check-up" } });
   });
 
+  it("takes 200 to 399 as success, and still counts a failed call and the marker it carried", () => {
+    const url = "https://portal.clinic.example/api/visits";
+    const post = (status: number, reason: string) => entry(url, { method: "POST", json: { reason }, status });
+    for (const [succeeded, failed] of [[200, 500], [201, 400], [201, 0]]) {
+      const [endpoint] = analyze(har(post(succeeded, "ok"), post(failed, "rejected"))).endpoints;
+      expect(endpoint.example.body, `${succeeded} then ${failed}`).toEqual({ kind: "json", value: { reason: "ok" } });
+    }
+
+    const [endpoint] = analyze(har(post(500, MARKER), post(201, "other")), [MARKER]).endpoints;
+    expect([endpoint.callCount, endpoint.markersInRequest]).toEqual([2, [MARKER]]);
+  });
+
+  it("reports a media type without its parameters, and a JSON body's type when the header is missing", () => {
+    const capture = har(entry("https://portal.clinic.example/api/x", { method: "POST", json: { a: 1 }, responseType: "application/json; charset=utf-8", response: {} }));
+    const [endpoint] = analyze(capture).endpoints;
+    expect([endpoint.requestBody?.contentType, endpoint.response.contentType]).toEqual(["application/json", "application/json"]);
+  });
+
   it("counts a redirect as success, and shows the most recent successful call", () => {
     const post = (status: number, title: string) =>
       entry("https://portal.clinic.example/save.php", { method: "POST", type: "document", status, form: { title } });
@@ -421,6 +513,13 @@ describe("analyze: legacy form portal", () => {
     expect(toCatalog(analysis)[0].operation).toBe("form_action=save");
   });
 
+  it("sends each endpoint's kind, its call count and the shape of its query", () => {
+    expect(toCatalog(analysis).map((e) => e.kind)).toEqual(["form", "form", "page"]);
+    const url = "https://portal.clinic.example/api/list";
+    const [listed] = toCatalog(analyze(har(entry(`${url}?page=2`), entry(`${url}?page=3`))));
+    expect([listed.calls, listed.query]).toEqual([2, "{\n  page: string<numeric>\n}"]);
+  });
+
   it("infers a cookie session from a sanitized capture", () => {
     expect(analysis.endpoints[0].auth.map((a) => a.kind)).toEqual(["stripped"]);
     expect(analysis.health.some((n) => n.message.includes("probably a sanitized export"))).toBe(true);
@@ -446,6 +545,14 @@ describe("capture health", () => {
   it("counts the calls that did not succeed", () => {
     const capture = har(entry("https://a.example/api/a", { status: 500 }), entry("https://a.example/api/b", { status: 0 }), entry("https://a.example/api/c", { response: {} }));
     expect(messages(capture)).toContain("info: 2 calls did not succeed (cancelled, or status 400 and above).");
+    expect(messages(har(entry("https://a.example/api/a", { status: 400, response: {} })))).toContain("info: 1 call did not succeed (cancelled, or status 400 and above).");
+  });
+
+  it("does not warn about bodies when half are present, or for a 204 or a cancelled call", () => {
+    const warns = (capture: ReturnType<typeof har>) => messages(capture).some((n) => n.includes("no response body"));
+    expect(warns(har(entry("https://a.example/api/a", { response: {} }), entry("https://a.example/api/b")))).toBe(false);
+    expect(warns(har(entry("https://a.example/api/a", { method: "DELETE", status: 204 })))).toBe(false);
+    expect(warns(har(entry("https://a.example/api/a", { status: 0 })))).toBe(false);
   });
 
   it("warns when response bodies are missing", () => {
@@ -644,6 +751,20 @@ describe("report with a match", () => {
     expect(report).toContain(`**${escaped}.** ${escaped}\n`);
     expect(report).toContain(`## Integration notes\n\n- ${escaped}\n`);
     expect(report).not.toMatch(/^# Heading/m);
+
+    // A backslash in the text must not cancel the one that is added.
+    const backslash = toMarkdown(analysis, "wf", { candidates: [{ endpointId: "e1", confidence: "high", reasoning: "\\`code`" }], endpoints: [], integrationNotes: [] });
+    expect(backslash).toContain("- `POST /api/appointments`: \\\\\\`code\\`\n");
+  });
+
+  it("writes no empty notes section, and skips a candidate that is not in the list", () => {
+    const report = toMarkdown(analysis, "wf", {
+      candidates: [{ endpointId: "e999", confidence: "high", reasoning: "r" }, { endpointId: "e1", confidence: "high", reasoning: "r" }],
+      endpoints: [],
+      integrationNotes: [],
+    });
+    expect(report).toContain("- `POST /api/appointments`: r\n");
+    expect(report).not.toContain("## Integration notes");
   });
 
   it("says so when nothing matched, and when only the first 40 endpoints were considered", () => {
@@ -653,7 +774,7 @@ describe("report with a match", () => {
 
     const letters = "abcdefghijklmnopqrstuvwxyz";
     const many = analyze(har(...Array.from({ length: 45 }, (_, i) => entry(`${site}/api/${letters[i % 26]}${letters[Math.floor(i / 26)]}`))));
-    expect(toCatalog(many)).toHaveLength(40);
+    expect(toCatalog(many).map((e) => e.id)).toEqual(Array.from({ length: 40 }, (_, i) => `e${i + 1}`));
     expect(toMarkdown(many, "wf", explanation)).toContain("Chosen from the first 40 of 45 endpoints in the list.");
   });
 });
