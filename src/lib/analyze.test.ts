@@ -201,6 +201,12 @@ describe("privacy: hostile or unusual captures", () => {
 
     const [endpoint] = analyze(har(entry(`${site}/api/x`, { requestHeaders: { [`X-CSRF-${MARKER}`]: "abc" } })), [MARKER]).endpoints;
     expect(endpoint.auth.map((a) => a.detail)).toContain("CSRF token in header {key}");
+
+    // A form post that Safari recorded under its redirect target names the page it was posted from.
+    const requestHeaders = { Referer: `${site}/patients/${MARKER}/edit` };
+    const folded = har(entry(`${site}/visits`, { type: "", form: { action: "save", note: "x" }, response: "<html></html>", requestHeaders }));
+    expect(analyze(folded, [MARKER]).endpoints[0].redirected).toEqual({ postedFrom: "/patients/{value}/edit" });
+    expect(leaving(folded)).not.toContain(MARKER);
   });
 
   it("keeps an extreme capture within what the route accepts", () => {
@@ -263,7 +269,8 @@ describe("privacy: hostile or unusual captures", () => {
   });
 
   it("reports an overlong media type as unknown, so the route still accepts the request", () => {
-    const analysis = analyze(har(entry(`${site}/api/items`, { responseType: `application/vnd.${"a".repeat(120)}+json`, response: {} })));
+    // 101 characters, one more than the schema takes.
+    const analysis = analyze(har(entry(`${site}/api/items`, { responseType: `application/vnd.${"a".repeat(80)}+json`, response: {} })));
     expect(analysis.endpoints[0].response.contentType).toBe("unknown");
     expect(explainRequestSchema.safeParse({ workflow: "x", catalog: toCatalog(analysis) }).success).toBe(true);
   });
