@@ -58,7 +58,7 @@ The captures came from public demos and portals written for this project, never 
 - Safari's Web Inspector: a hand export on the demo portal.
 - Chrome 159's own DevTools exporter, driven by a script on the demo portal. The file is what the exporter writes, but no person exported it.
 
-Not tested: a hand export from Chrome's DevTools, any export from Edge, and a write workflow on a third-party portal.
+Manual Chrome exports, Edge exports, and third-party write workflows were not separately tested.
 
 `npm run eval` checks whether the right endpoint comes first on ten labeled cases: nine workflows over five captures, and one workflow that no call in its capture performs. One run with `gpt-6.2-sol`:
 
